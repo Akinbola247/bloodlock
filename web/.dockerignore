@@ -1,0 +1,7 @@
+# only what the relayer image needs — never .env files
+*
+!relayer/package.json
+!relayer/core.mjs
+!relayer/server.mjs
+!src/chain/deployment.json
+!src/chain/*.abi.json

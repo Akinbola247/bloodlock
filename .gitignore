@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+.DS_Store
+contracts/artifacts/
+contracts/cache/
+contracts/types/
+contracts/fhevmTemp/
+contracts/deployments/localhost/
+tools/asset-pipeline/raw/
+tools/asset-pipeline/opt/
+tools/asset-pipeline/rig/
+tools/asset-pipeline/fit/
+.vercel

@@ -1,0 +1,8 @@
+{
+  "name": "bloodlock-relayer",
+  "private": true,
+  "type": "module",
+  "description": "BLOODLOCK gas relayer for EIP-7702 BloodlockAccount batches",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "ethers": "^6.16.0" }
+}

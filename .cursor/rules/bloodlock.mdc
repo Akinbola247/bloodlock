@@ -1,0 +1,15 @@
+---
+description: BLOODLOCK — Zama FHEVM fighting game. Always load the project context.
+alwaysApply: true
+---
+
+This repo is BLOODLOCK, a 3D browser fighting game for the Zama Developer Program Season 5 (Confidential Gaming).
+**Read `CLAUDE.md` at the repo root before doing anything** — it has the design, architecture, live Sepolia
+addresses, gotchas, status and the prioritised TODO list.
+
+Hard rules
+- Graphics must be top-tier (Mortal Kombat / Tekken presentation). Follow the "Graphics quality bar" in CLAUDE.md §8.
+- Keep `web/src/chain/rules.ts` identical in behaviour to `contracts/contracts/BloodlockCore.sol` `_seal()`; update tests with any rule change.
+- Each contract must stay under ~10 KB runtime bytecode (Sepolia charges ~1,540 gas/byte, 16.7M gas tx cap).
+- Never commit private keys, mnemonics or `.env` files.
+- Deadline: 14 Dec 2026 23:59 AoE.

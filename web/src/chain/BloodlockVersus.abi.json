@@ -1,0 +1,720 @@
+[
+ {
+  "inputs": [],
+  "name": "AlreadyInMatch",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "AlreadySealed",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "BadArg",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "BadFighter",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "NoCommitsLeft",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "NotYourMatch",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "TooEarly",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "WrongStatus",
+  "type": "error"
+ },
+ {
+  "inputs": [],
+  "name": "ZamaProtocolUnsupported",
+  "type": "error"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint16",
+    "name": "clashIndex",
+    "type": "uint16"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "attacker",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "outcome",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "damage",
+    "type": "uint8"
+   }
+  ],
+  "name": "ClashResolved",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint16",
+    "name": "clashIndex",
+    "type": "uint16"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "attacker",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "bytes32",
+    "name": "outcomeHandle",
+    "type": "bytes32"
+   },
+   {
+    "indexed": false,
+    "internalType": "bytes32",
+    "name": "damageHandle",
+    "type": "bytes32"
+   }
+  ],
+  "name": "ClashSealed",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "p1",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "fighter",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "floor",
+    "type": "uint8"
+   }
+  ],
+  "name": "MatchCreated",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "address",
+    "name": "winner",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "rounds",
+    "type": "uint8"
+   }
+  ],
+  "name": "MatchFinished",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "p2",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "fighter",
+    "type": "uint8"
+   }
+  ],
+  "name": "MatchJoined",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint16",
+    "name": "clashIndex",
+    "type": "uint16"
+   },
+   {
+    "indexed": true,
+    "internalType": "address",
+    "name": "player",
+    "type": "address"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "attacker",
+    "type": "uint8"
+   }
+  ],
+  "name": "MoveSealed",
+  "type": "event"
+ },
+ {
+  "anonymous": false,
+  "inputs": [
+   {
+    "indexed": true,
+    "internalType": "uint256",
+    "name": "matchId",
+    "type": "uint256"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "round",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "result",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "wins0",
+    "type": "uint8"
+   },
+   {
+    "indexed": false,
+    "internalType": "uint8",
+    "name": "wins1",
+    "type": "uint8"
+   }
+  ],
+  "name": "RoundEnded",
+  "type": "event"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "address",
+    "name": "",
+    "type": "address"
+   }
+  ],
+  "name": "activeMatch",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "name": "cancelPvp",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "name": "claimTimeout",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "name": "clashLog",
+  "outputs": [
+   {
+    "internalType": "euint8",
+    "name": "move1",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "bet1",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "move2",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "bet2",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "uint8",
+    "name": "attacker",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "round",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "outcome",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "damage",
+    "type": "uint8"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "confidentialProtocolId",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint8",
+    "name": "fighter",
+    "type": "uint8"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "style",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "bytes",
+    "name": "proof",
+    "type": "bytes"
+   }
+  ],
+  "name": "createPvp",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "name": "forfeit",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "fighter",
+    "type": "uint8"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "style",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "bytes",
+    "name": "proof",
+    "type": "bytes"
+   }
+  ],
+  "name": "joinPvp",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "matchCount",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "name": "matches",
+  "outputs": [
+   {
+    "internalType": "enum BloodlockCore.Status",
+    "name": "status",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "floor",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "round",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "attacker",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint16",
+    "name": "clashIndex",
+    "type": "uint16"
+   },
+   {
+    "internalType": "uint64",
+    "name": "deadline",
+    "type": "uint64"
+   },
+   {
+    "internalType": "address",
+    "name": "winner",
+    "type": "address"
+   },
+   {
+    "internalType": "euint8",
+    "name": "pendingOutcome",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "pendingDamage",
+    "type": "bytes32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "address",
+    "name": "",
+    "type": "address"
+   }
+  ],
+  "name": "pvpLosses",
+  "outputs": [
+   {
+    "internalType": "uint32",
+    "name": "",
+    "type": "uint32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "address",
+    "name": "",
+    "type": "address"
+   }
+  ],
+  "name": "pvpWins",
+  "outputs": [
+   {
+    "internalType": "uint32",
+    "name": "",
+    "type": "uint32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "result",
+    "type": "uint8"
+   }
+  ],
+  "name": "reportRound",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "outcome",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "damage",
+    "type": "uint8"
+   },
+   {
+    "internalType": "bytes",
+    "name": "decryptionProof",
+    "type": "bytes"
+   }
+  ],
+  "name": "resolveClash",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint8",
+    "name": "attacker",
+    "type": "uint8"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "encMove",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "encBet",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "bytes",
+    "name": "proof",
+    "type": "bytes"
+   }
+  ],
+  "name": "sealClash",
+  "outputs": [],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   },
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "name": "sides",
+  "outputs": [
+   {
+    "internalType": "address",
+    "name": "player",
+    "type": "address"
+   },
+   {
+    "internalType": "uint8",
+    "name": "fighter",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint16",
+    "name": "hp",
+    "type": "uint16"
+   },
+   {
+    "internalType": "uint8",
+    "name": "wins",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "commits",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "report",
+    "type": "uint8"
+   },
+   {
+    "internalType": "bool",
+    "name": "sealedIn",
+    "type": "bool"
+   },
+   {
+    "internalType": "euint8",
+    "name": "rage",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "style",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "move",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "euint8",
+    "name": "bet",
+    "type": "bytes32"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ }
+]

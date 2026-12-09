@@ -1,0 +1,30 @@
+# Fly.io app for the BLOODLOCK gas relayer (run from web/):
+#   fly launch --no-deploy --copy-config --name <your-app-name>
+#   fly secrets set RELAYER_PRIVATE_KEY=0x…
+#   fly deploy --ha=false        # ONE machine: the relayer keeps a local nonce cursor
+app = "bloodlock-relayer"
+primary_region = "lhr"
+
+[build]
+  dockerfile = "relayer/Dockerfile"
+
+[env]
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "60s"
+    method = "GET"
+    path = "/api/relay"
+    timeout = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
