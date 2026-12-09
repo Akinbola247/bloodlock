@@ -148,7 +148,8 @@ the MNEMONIC var). v1 (Clash rules) at `0x463c…8A` / `0x2591…cd` is retired.
 Verified live 9 Dec: gasless first contact + bursts, full Ranked ladder match (3 Commits, KMS decrypt, results
 reveal, 17 sponsored tx). Gas: first batch ~1.05M, later move batches ~91k on Sepolia; gas price was ~0.0001 gwei.
 
-**Hosting: https://bloodlock.vercel.app** — Vercel project `bloodlock` in Kenny's personal scope ("akinbola247's
+**Code: https://github.com/Akinbola247/bloodlock** (public, branch `main`; commits as Akinbola247 only, no Claude
+co-author trailers). **Hosting: https://bloodlock.vercel.app** — Vercel project `bloodlock` in Kenny's personal scope ("akinbola247's
 projects"), linked from `web/` (`web/.vercel`, git-ignored). Static `web/dist` + the relayer as the serverless
 function `web/api/relay.mjs` (`/api/relay`). `RELAYER_PRIVATE_KEY` is a Vercel production secret env var.
 Redeploy: `cd web && npx vercel deploy --prod --yes` (CLI deploy of a non-git folder — Kenny is the only author;
