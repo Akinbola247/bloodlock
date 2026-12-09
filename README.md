@@ -38,20 +38,126 @@ zama/
 * **Everything is on-chain.** Training, Practice and Ranked all run every Hidden Style, Commit, round and move through Sepolia, gas sponsored. Practice is unranked (`startPractice`, `createPvp(…, ranked = false)`): same FHE rules and reveal, but it never touches ladder progress, W/L or the leaderboard. Ranked counts.
 * **Onboarding + Training.** A first-visit walkthrough creates your fighter account. Then a training room checks off every control, from walking to sealing a counter.
 
-## Why it needs FHE
+## Zama FHEVM integration
+
+Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted FHEVM value that the contracts compute on. No plaintext copy ever exists on-chain. This holds in **every mode**: Training, Practice and Ranked all use the same contracts and the same encrypted path.
+
+### What stays secret, and from whom
 
 | Secret | Who must not see it | How |
 |---|---|---|
-| Your Commit style + Rage bet | opponent, operator, mempool watchers | `externalEuint8` input + proof, resolved with `FHE.rem/eq/select/min/mul` inside the contract |
-| Your Rage pool | opponent | `euint8` with ACL only for its owner |
-| Your Hidden Style | opponent, until the match ends | sealed at match start |
-| The boss's moves | **everyone, including us** | `FHE.randEuint8()` on-chain encrypted randomness |
+| Your Commit style + Rage bet | opponent, operator, mempool watchers | `externalEuint8` + input proof, resolved inside the contract with `FHE.rem/sub/add/eq/select/min/mul/div` |
+| Your Rage pool | opponent | `euint8` whose ACL allows only the contract and its owner |
+| Your Hidden Style | opponent, until the match ends | encrypted at match start, owner-only ACL |
+| The boss's style, moves and bets | **everyone, including us** | `FHE.randEuint8()`: on-chain encrypted randomness |
+| Who won a Commit, and the damage | nobody (public) | the only values made publicly decryptable during a match, and verified with KMS signatures |
 
-Only the **outcome and damage** of each Commit are made publicly decryptable (`FHE.makePubliclyDecryptable`).
-Anyone can fetch them from the Zama relayer and submit them with the KMS signature (`FHE.checkSignatures`), so
-results cannot be forged.
+### Packages
 
-**When a match ends, every style, bet and Hidden Style becomes publicly decryptable.** The results screen decrypts the full Commit history (who committed, both styles, both bets, damage) so anyone can re-check fairness.
+| Package | Version | Used for |
+|---|---|---|
+| `@fhevm/solidity` | ^0.11.1 | `FHE` library, `euint8` / `ebool` / `externalEuint8`, `ZamaEthereumConfig` |
+| `@zama-fhe/relayer-sdk` | 0.4.1 | browser encryption, public decryption, KMS proofs (self-hosted UMD + wasm) |
+| `@fhevm/hardhat-plugin` | ^0.4.2 | FHEVM mock for the test suite (`fhevm.createEncryptedInput`, `publicDecrypt`, `userDecryptEuint`) |
+| `@fhevm/mock-utils` | ^0.4.2 | mock coprocessor / KMS behind the plugin |
+
+### Contracts
+
+**Network config.** `BloodlockCore` inherits `ZamaEthereumConfig`, so the Sepolia FHEVM executor, ACL, KMS verifier and input verifier addresses come from Zama's own config. `BloodlockLadder` and `BloodlockVersus` both inherit it.
+
+**One FHE library: `BloodlockRules`.** Every FHE operation lives in one external library, `contracts/contracts/BloodlockRules.sol`. Ladder and Versus reach it by `DELEGATECALL`, so the code runs *in the game contract's context*:
+- `FHE.allowThis`, input proofs and the Zama config behave exactly as if the code were inline.
+- Each distinct FHE operation is compiled once instead of twice. This matters because Sepolia charges ~1,870 gas per deployed byte and caps a transaction at 16.7M gas.
+
+| Function | When it runs | FHE it uses |
+|---|---|---|
+| `initPlayer(side, fighter, hp, style, proof)` | `startLadder`, `startPractice`, `createPvp`, `joinPvp` | `FHE.fromExternal(style, proof)` checks the input proof (the ciphertext was encrypted *for this contract and this sender*). `_clean` turns any out-of-range style into STRIKE: `FHE.select(FHE.le(v, 2), v, 0)`. Rage starts as `FHE.asEuint8(4)`. |
+| `initBoss(side, fighter, hp)` | every Ladder / Practice / Training floor | Boss Hidden Style = `FHE.rem(FHE.randEuint8(), 3)`. Nobody knows it, including the deployer. |
+| `sealMove(side, move, bet, proof)` | `sealClash`: the attacker seals a style, the defender a counter | Move and bet come from **one** input proof via `FHE.fromExternal`. The bet is clamped to `FHE.min(bet, 4)`, then to `FHE.min(bet, rage)`, so you cannot bet Rage you do not have and nobody learns how much you have. |
+| `sealBoss(boss)` | right after the player seals (Ladder `_afterSeal`) | Boss move = `FHE.rem(FHE.randEuint8(), 3)`. Boss bet = `FHE.min(FHE.rem(FHE.randEuint8(), 5), boss.rage)`. Fresh randomness every Commit. |
+| `resolve(a, b)` | once both sides have sealed (`_seal`) | See [Resolving a Commit](#resolving-a-commit) below. |
+| `checkResult(outcome, dmg, clearOutcome, clearDamage, proof)` | `resolveClash` | `FHE.checkSignatures([outcome, dmg], abi.encode(clearOutcome, clearDamage), proof)`. The call reverts unless the Zama KMS signed exactly these clear values for exactly these handles. |
+| `reveal(log, a, b)` | match end (`_finish`: KO, rounds, forfeit or timeout) | `FHE.makePubliclyDecryptable` on every sealed move and bet in the Commit log, and on both Hidden Styles (`FHE.isInitialized` guard). |
+
+#### Resolving a Commit
+
+`resolve(a, b)` computes the outcome, the damage and both new Rage pools, all on ciphertexts:
+
+- **Outcome.** `outcome = FHE.rem(FHE.sub(FHE.add(a.move, 3), b.move), 3)`, where 0 = draw, 1 = side 1 wins and 2 = side 0 wins. This is the STRIKE › GRAB › EVADE › STRIKE cycle as modular arithmetic.
+- **Base damage.** `10 + 8 × winner's bet`, through `FHE.eq`, `FHE.select`, `FHE.mul` and `FHE.add`.
+- **Hidden Style bonus.** If the winner won with their own Hidden Style (`FHE.eq(move, style)`), they deal +50 % (`FHE.div(dmg, 2)`).
+- **Draw.** A draw deals 0 (`FHE.select`).
+- **Rage.** Each side's new Rage is `min(rage − bet + (won ? 2 : 1), 8)`. It is re-allowed to its owner only.
+- **Publishing.** Only `outcome` and `dmg` get `FHE.makePubliclyDecryptable`.
+
+**Access control (ACL).** Every stored handle gets `FHE.allowThis` so later transactions can keep computing on it:
+- **Rage and Hidden Style:** `FHE.allow(handle, player)`. Only the owner can user-decrypt them; the test suite checks that the opponent's `userDecrypt` of your Rage is rejected.
+- **Sealed move and bet:** allowed to their sender only.
+- **Boss values:** allowed to the contract only. There is no address that could ever decrypt them before the reveal.
+
+**Contract surface that takes encrypted input.**
+- `startLadder(fighter, style, proof)` and `startPractice(fighter, floor, style, proof)` on `BloodlockLadder`.
+- `createPvp(fighter, ranked, style, proof)` and `joinPvp(id, fighter, style, proof)` on `BloodlockVersus`.
+- `sealClash(id, attacker, encMove, encBet, proof)` on both.
+
+`resolveClash(id, outcome, damage, decryptionProof)` takes the KMS-signed clear result. Events carry the handles (`ClashSealed(…, outcomeHandle, damageHandle)`) and the verified values (`ClashResolved(…, outcome, damage)`).
+
+### Client (browser)
+
+**Loading the SDK** (`web/src/chain/fhe.ts`).
+- The Zama relayer SDK is **self-hosted** under `web/public/relayer-sdk/`: the UMD bundle, `tfhe_bg.wasm`, `kms_lib_bg.wasm` and the worker helpers.
+- It is loaded lazily and **prewarmed** as soon as the player's account exists, so the first Commit doesn't wait for the ~6 MB download.
+- `initSDK({ tfheParams, kmsParams, thread })` gets explicit wasm URLs, because the bundle otherwise looks for them at the site root.
+- **Threads** are enabled only when the page is `crossOriginIsolated`. Both the Vite dev server and `vercel.json` send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`, so production runs threaded TFHE.
+- The instance is `createInstance({ ...SepoliaConfig, network })`.
+
+**Encrypting** (`ChainBackend.enc`, `web/src/chain/backend.ts`).
+- The client calls `createEncryptedInput(contractAddress, playerAddress)`, then `.add8(v)` per value, then `.encrypt()`. This produces the handles and one input proof bound to the contract and the player's address.
+- It is used for the Hidden Style (one value) and for every Commit (move + bet, two values, one proof).
+
+**EIP-7702 keeps input proofs valid.** The player's own address is delegated to `BloodlockAccount`, so `msg.sender` inside `sealClash` is the player even though the relayer pays the gas. The proof's `userAddress` therefore matches, and ACL grants land on the player.
+
+**Public decryption + KMS proof.**
+- After the second seal, the client reads `pendingOutcome` and `pendingDamage` from `matches(id)` and calls `publicDecrypt([outcome, damage])`.
+- The game shows the result at once. Then `resolveClash(id, outcome, damage, decryptionProof)` is posted in the background, and the contract verifies the KMS signatures.
+- If a reload interrupts this step, `settlePending()` finishes it on the next visit.
+
+**Reveal.** On the results screen, `revealHistory()` reads every `clashLog` entry. It decrypts all moves and bets of the match in **one** `publicDecrypt` call and shows who committed, both styles, both bets and the damage.
+
+### The life of one Secret Commit
+
+1. The attacker presses `SPACE`, picks a style and a bet, and the browser encrypts both (`add8`, `add8`, `encrypt`). No plaintext leaves the device.
+2. `sealClash` is sent gasless through the relayer.
+   - `FHE.fromExternal` checks the proof, `FHE.min` clamps the bet to the attacker's private Rage, and the ACL is set.
+   - In the Ladder, the boss seals right away with `FHE.randEuint8`.
+3. In Versus, the defender gets 6 s and does the same. The second seal runs `resolve` and leaves only the outcome and damage publicly decryptable.
+4. A client fetches the clear values + KMS proof from the Zama relayer (`publicDecrypt`). Anyone could do this, not only the players.
+5. `resolveClash` checks the proof (`FHE.checkSignatures`) and stores the verified result. The match continues.
+6. At match end, `reveal` opens every move, bet and Hidden Style for public decryption.
+
+### How to verify a match yourself
+
+1. Find the match on Etherscan (`BloodlockLadder` / `BloodlockVersus` above). Its `ClashSealed` events give the outcome and damage handles, and `ClashResolved` gives the values that passed `FHE.checkSignatures`.
+2. Read `clashLog(matchId, i)` for each Commit's move and bet handles, and `sides(matchId, 0|1).style` for the Hidden Styles.
+3. After the match has finished, call `publicDecrypt` on those handles with the Zama relayer SDK (Sepolia config).
+4. Re-run the rules on the clear values. The rules are mirrored in plaintext in `web/src/chain/rules.ts`. The outcome and damage must match what the contract recorded.
+
+**Leaderboards and ladder floors count only Ranked matches**, and only results that passed KMS verification.
+
+### Tests on the FHEVM mock
+
+`contracts/test/Bloodlock.ts` has 17 tests, all passing. They run the real contracts on the `@fhevm/hardhat-plugin` mock and cover:
+- the full STRIKE/GRAB/EVADE matrix under encryption;
+- bet scaling and the Hidden Style bonus;
+- reversal onto the attacker;
+- bets clamped to private Rage, and Rage not decryptable by the opponent;
+- out-of-range moves turned into STRIKE;
+- exactly 3 Commits per fighter;
+- a **forged decryption result being rejected** by `checkSignatures`;
+- sealed moves staying undecryptable until match end, then the full reveal;
+- a Ladder floor against an FHE-random boss;
+- Practice matches that never touch rankings;
+- the gasless EIP-7702 flow, end to end.
 
 ## On-chain, gasless, no wallet
 
@@ -89,7 +195,7 @@ this split keeps every contract between 1 and 6.6 KB.
 
 ```bash
 # contracts
-cd contracts && npm install && npx hardhat test          # 15 tests on the FHEVM mock (incl. the gasless 7702 flow)
+cd contracts && npm install && npx hardhat test          # 17 tests on the FHEVM mock (incl. the gasless 7702 flow)
 npx hardhat vars set MNEMONIC                            # deployer with Sepolia ETH
 npx hardhat deploy --network sepolia                     # writes web/src/chain/deployment.json + ABIs
 

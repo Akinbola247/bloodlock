@@ -1,5 +1,5 @@
-/** Lazy loader for Zama's relayer SDK (self-hosted under /relayer-sdk). Only Ranked mode pays the
- *  ~6 MB download; Practice mode never touches it. */
+/** Lazy loader for Zama's relayer SDK (self-hosted under /relayer-sdk). Every mode is on-chain, so the
+ *  ~6 MB download is prewarmed as soon as the player's account exists. */
 let instancePromise: Promise<any> | null = null;
 
 function loadScript(src: string) {
