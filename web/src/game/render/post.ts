@@ -42,13 +42,15 @@ const FinalShader = {
     uFlash: { value: 0 },
     uFlashColor: { value: new THREE.Vector3(1, 1, 1) },
     uExposure: { value: 1 },
+    /** 1 on tiers without MSAA (phones, weak GPUs): a cheap FXAA in this same pass smooths the upscaled edges */
+    uFxaa: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uSat, uContrast, uVignette, uGrain, uAberration, uPulse, uLetterbox, uMood, uFlash, uExposure;
+    uniform float uTime, uSat, uContrast, uVignette, uGrain, uAberration, uPulse, uLetterbox, uMood, uFlash, uExposure, uFxaa;
     uniform vec2 uRes, uPulseCenter;
     uniform vec3 uLift, uGamma, uGain, uShadowTint, uHighTint, uFlashColor;
     varying vec2 vUv;
@@ -67,6 +69,29 @@ const FinalShader = {
     }
     vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 
+    // FXAA (Lottes' "console" variant): edge direction from 4 diagonal taps, blend along it. The input is HDR
+    // (before tone mapping), so luma is compressed for the edge test.
+    float lumaC(vec3 c) { float l = dot(c, vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
+    vec3 fxaa(vec2 uv) {
+      vec2 px = 1.0 / uRes;
+      vec3 rgbM = texture2D(tDiffuse, uv).rgb;
+      float lNW = lumaC(texture2D(tDiffuse, uv + vec2(-1.0, -1.0) * px).rgb);
+      float lNE = lumaC(texture2D(tDiffuse, uv + vec2(1.0, -1.0) * px).rgb);
+      float lSW = lumaC(texture2D(tDiffuse, uv + vec2(-1.0, 1.0) * px).rgb);
+      float lSE = lumaC(texture2D(tDiffuse, uv + vec2(1.0, 1.0) * px).rgb);
+      float lM = lumaC(rgbM);
+      float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+      float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+      if (lMax - lMin < max(0.0312, lMax * 0.125)) return rgbM; // flat area: nothing to smooth
+      vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+      float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+      dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), vec2(-8.0), vec2(8.0)) * px;
+      vec3 a = 0.5 * (texture2D(tDiffuse, uv - dir * 0.1667).rgb + texture2D(tDiffuse, uv + dir * 0.1667).rgb);
+      vec3 b = a * 0.5 + 0.25 * (texture2D(tDiffuse, uv - dir * 0.5).rgb + texture2D(tDiffuse, uv + dir * 0.5).rgb);
+      float lB = lumaC(b);
+      return (lB < lMin || lB > lMax) ? a : b;
+    }
+
     vec3 sampleCA(vec2 uv, float amt) {
       vec2 d = (uv - 0.5) * amt;
       return vec3(texture2D(tDiffuse, uv + d).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - d).b);
@@ -78,6 +103,8 @@ const FinalShader = {
       // chromatic aberration grows toward the edges, kicked by impacts
       float ca = uAberration * r * 2.0 + uPulse * 0.02;
       vec3 col = sampleCA(uv, ca);
+      // anti-aliased centre, keeping the colour fringes the aberration adds
+      if (uFxaa > 0.5) col += fxaa(uv) - texture2D(tDiffuse, uv).rgb;
 
       // radial (zoom) blur pulse on heavy hits / clash wins
       if (uPulse > 0.002) {
@@ -139,12 +166,14 @@ export class Post {
   private letterboxTarget = 0;
   private mood = 0;
   private moodTarget = 0;
+  private pass: RenderPass;
 
   constructor(private renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 0 });
     this.composer = new EffectComposer(renderer, rt);
-    this.composer.addPass(new RenderPass(scene, camera));
+    this.pass = new RenderPass(scene, camera);
+    this.composer.addPass(this.pass);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.7, 0.55, 0.85);
     // the pass sizes its mip chain from what setSize gives it: hand it a reduced resolution
     const bloomSetSize = this.bloom.setSize.bind(this.bloom);
@@ -156,8 +185,15 @@ export class Post {
     this.composer.addPass(this.final);
   }
 
+  /** Point the stack at another scene/camera (the studio intro renders its own set through the same grade). */
+  setView(scene: THREE.Scene, camera: THREE.Camera) {
+    this.pass.scene = scene;
+    this.pass.camera = camera;
+  }
+
   /** Quality knobs (see Stage tiers). bloomScale 0 turns bloom off. */
   setQuality(msaa: number, bloomScale: number) {
+    this.u.uFxaa.value = msaa === 0 ? 1 : 0;
     for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
       if (rt.samples !== msaa) {
         rt.samples = msaa;

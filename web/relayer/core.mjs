@@ -13,6 +13,13 @@ import versusAbi from "../src/chain/BloodlockVersus.abi.json" with { type: "json
 const MAX_CALLS = 16;
 const MAX_GAS = 12_000_000n;
 const ACCOUNT = new Interface(accountAbi);
+/**
+ * sealClash costs ~1.1M gas when it is the first seal of a Commit but ~3.3–3.9M when it is the second (it then runs
+ * the FHE resolve). In Versus both players seal at once, so the simulation can price the cheap path and the
+ * transaction then lands second and runs out of gas. Unused gas is not charged: give every seal the heavy budget.
+ */
+const SEAL_SELECTOR = new Interface(ladderAbi).getFunction("sealClash").selector;
+const SEAL_GAS = 5_000_000n;
 // every custom error the game can raise, so a refused batch comes back with a readable reason
 const ERRORS = new Interface([...accountAbi, ...ladderAbi, ...versusAbi].filter((f) => f.type === "error"));
 
@@ -118,7 +125,8 @@ export function createRelayer(env = process.env) {
     } catch (e) {
       return { status: 422, body: { error: reason(e) } };
     }
-    const gasLimit = (gas * 125n) / 100n + 25_000n;
+    let gasLimit = (gas * 125n) / 100n + 25_000n;
+    if (calls.some((c) => String(c.data).slice(0, 10).toLowerCase() === SEAL_SELECTOR) && gasLimit < SEAL_GAS) gasLimit = SEAL_GAS;
     if (gasLimit > MAX_GAS) return { status: 422, body: { error: "batch too large" } };
 
     // 4. send from the relayer key — one at a time, so every transaction gets the next nonce

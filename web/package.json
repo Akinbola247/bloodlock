@@ -15,7 +15,10 @@
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/inter": "^5.3.1",
     "@types/three": "^0.170.0",
+    "opentype.js": "^1.3.4",
     "typescript": "^5.9.3",
     "vite": "^6.0.0"
   }

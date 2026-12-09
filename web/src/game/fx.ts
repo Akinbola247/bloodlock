@@ -12,7 +12,7 @@ export class Fx {
     if (!this.ctx) {
       this.ctx = new AudioContext();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.55;
+      this.master.gain.value = 0.55 * this.volume;
       this.master.connect(this.ctx.destination);
     }
     if (this.ctx.state === "suspended") this.ctx.resume();
@@ -22,6 +22,18 @@ export class Fx {
   unlock() {
     this.audio();
   }
+
+  /** true once the browser lets us make sound (after a gesture, or with autoplay allowed) */
+  get audible() {
+    return this.ctx?.state === "running";
+  }
+
+  setVolume(v: number) {
+    this.muted = v <= 0;
+    if (this.master) this.master.gain.value = 0.55 * v;
+    this.volume = v;
+  }
+  volume = 1;
 
   private noise(dur: number, freq: number, q: number, gain: number) {
     if (this.muted) return;
@@ -120,6 +132,75 @@ export class Fx {
     this.tone(140, 1.8, 0.35, "triangle", 1.02);
     this.noise(1.4, 260, 0.4, 0.5);
   }
+  // ---- front end
+  uiMove() {
+    this.tone(1500, 0.035, 0.07, "square", 0.8);
+    this.noise(0.03, 5000, 2, 0.08);
+  }
+  uiOk() {
+    this.tone(160, 0.22, 0.55, "triangle", 0.5);
+    this.noise(0.18, 1400, 0.7, 0.45);
+    this.tone(880, 0.09, 0.12, "square", 1.4);
+  }
+  uiBack() {
+    this.tone(300, 0.12, 0.18, "triangle", 0.6);
+    this.noise(0.08, 800, 1, 0.15);
+  }
+  /** metal on metal: the padlock shackle snapping shut */
+  uiClank() {
+    this.noise(0.5, 2600, 6, 0.9);
+    this.noise(0.08, 6000, 1, 0.6);
+    this.tone(1180, 0.6, 0.18, "triangle", 0.995);
+    this.tone(1730, 0.45, 0.1, "sine", 0.99);
+    this.tone(70, 0.5, 0.8, "sine", 0.5);
+  }
+  /** deep cinematic hit + sub drop (logo slam, VS slam) */
+  uiSlam() {
+    this.tone(48, 1.6, 1.1, "sine", 0.45);
+    this.tone(96, 0.9, 0.5, "sawtooth", 0.5);
+    this.noise(0.9, 180, 0.5, 1);
+    this.noise(0.25, 2200, 0.6, 0.5);
+  }
+  uiWhoosh(up = true) {
+    if (this.muted) return;
+    const ctx = this.audio();
+    const dur = 0.5;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((Math.PI * i) / d.length);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const f = ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.Q.value = 1.2;
+    f.frequency.setValueAtTime(up ? 300 : 2400, ctx.currentTime);
+    f.frequency.exponentialRampToValueAtTime(up ? 2400 : 300, ctx.currentTime + dur);
+    const g = ctx.createGain();
+    g.gain.value = 0.5;
+    src.connect(f).connect(g).connect(this.master!);
+    src.start();
+  }
+  /** a low drone that swells under the intro / title */
+  uiRiser(sec = 2) {
+    if (this.muted) return;
+    const ctx = this.audio();
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(40, ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(110, ctx.currentTime + sec);
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(200, ctx.currentTime);
+    f.frequency.exponentialRampToValueAtTime(2200, ctx.currentTime + sec);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + sec * 0.9);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + sec + 0.05);
+    o.connect(f).connect(g).connect(this.master!);
+    o.start();
+    o.stop(ctx.currentTime + sec + 0.1);
+  }
+
   sReveal() {
     this.tone(220, 0.5, 0.4, "square", 3);
     this.noise(0.5, 1800, 0.6, 0.5);

@@ -7,13 +7,41 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0a0c'/%3E%3Cpath d='M10 14v-3a6 6 0 0 1 12 0v3' stroke='%23E5384F' stroke-width='3' fill='none'/%3E%3Crect x='7' y='14' width='18' height='13' rx='2' fill='%23E5384F'/%3E%3C/svg%3E" />
     <title>BLOODLOCK — sealed-move fighting on Zama</title>
     <meta name="description" content="A 3D browser fighter where every Clash is a sealed, encrypted mind game settled on Zama FHEVM." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="BLOODLOCK" />
   </head>
   <body>
     <div id="gl"></div>
     <div id="fxlayer"></div>
+
+    <!-- ===================== BOOT ===================== -->
+    <div id="boot">
+      <div class="bootlock"><i class="shk"></i><i class="bdy"><b></b></i></div>
+      <div class="bootname">BLOOD<span>LOCK</span></div>
+      <div class="bootbar"><i></i></div>
+      <div class="boottxt">LOADING</div>
+      <button class="bootgo hidden" data-nav><span class="tapword">PRESS ANY KEY</span><small>sound on · best in landscape</small></button>
+    </div>
+
+    <!-- ===================== INTRO (captions over the 3D set) ===================== -->
+    <div id="intro" class="hidden">
+      <div class="cap studio"><b>BLOOD SHOT</b><span>STUDIO</span></div>
+      <div class="cap zama"><small>EVERY MOVE SEALED BY</small><b>ZAMA <em>FHEVM</em></b><span>fully homomorphic encryption · settled on Ethereum</span></div>
+      <div class="cap tag">EVERY CLASH IS SEALED</div>
+      <div class="skip"><span class="tapword">PRESS ANY KEY</span> TO SKIP</div>
+    </div>
+
+    <!-- ===================== TITLE / ATTRACT ===================== -->
+    <div id="title" class="hidden">
+      <div class="tfallback">BLOOD<span>LOCK</span></div>
+      <div class="ttag">EVERY CLASH IS SEALED · SETTLED ON <b>ZAMA FHEVM</b></div>
+      <button class="press" data-nav><span class="tapword">PRESS START</span></button>
+      <div class="tfoot">© 2026 BLOOD SHOT STUDIO · ZAMA DEVELOPER PROGRAM · SEASON 5 · 3D MODELS MESHY (CC BY 4.0)</div>
+    </div>
 
     <!-- ===================== HUD ===================== -->
     <div id="hud" class="hidden">
@@ -45,21 +73,18 @@
       <div class="powers"></div>
       <div class="chain hidden"><div class="chainhead"></div><div class="chainlist"></div></div>
       <div class="train hidden"><div class="tt"></div><div class="ts"></div><div class="tdots"></div><button class="tskip">SKIP TRAINING</button></div>
-      <button class="pausebtn" title="Menu">☰</button>
+      <button class="pausebtn" title="Pause" aria-label="Pause"><i></i><i></i></button>
       <div class="touch">
-        <div class="dpad">
-          <button data-k="left">◀</button>
-          <button data-k="block">BLOCK</button>
-          <button data-k="right">▶</button>
-        </div>
-        <div class="atk">
-          <button data-atk="p1" class="pw1">P1</button>
-          <button data-atk="p2" class="pw2">P2</button>
-          <button data-commit class="cm">🔒</button>
-          <button data-atk="light">J</button>
-          <button data-atk="heavy">K</button>
-          <button data-atk="kick">L</button>
-          <button data-atk="upper" class="sp">U</button>
+        <div class="stick" aria-label="Move · pull down to block"><div class="ring"><i class="al">◀</i><i class="ar">▶</i><i class="ad">BLOCK</i></div><div class="knob"></div></div>
+        <div class="pad">
+          <button data-commit class="cm" aria-label="Secret Commit"><span>🔒</span><small>COMMIT</small></button>
+          <button data-atk="p1" class="pw1"><span>P1</span></button>
+          <button data-atk="p2" class="pw2"><span>P2</span></button>
+          <button data-k="block" class="blk"><span>BLOCK</span></button>
+          <button data-atk="heavy" class="fy"><span>K</span><small>CROSS</small></button>
+          <button data-atk="light" class="fx"><span>J</span><small>JAB</small></button>
+          <button data-atk="upper" class="fb"><span>U</span><small>UPPER</small></button>
+          <button data-atk="kick" class="fa"><span>L</span><small>KICK</small></button>
         </div>
       </div>
       <div class="keys"><kbd>A</kbd><kbd>D</kbd> move · <kbd>S</kbd> block · <kbd>J</kbd> jab · <kbd>K</kbd> cross · <kbd>L</kbd> kick · <kbd>U</kbd> uppercut · <kbd>I</kbd><kbd>O</kbd> powers · <kbd>SPACE</kbd> Secret Commit</div>
@@ -124,6 +149,7 @@
             <div><b>Every Secret Commit</b> is an encrypted input. The contract resolves it under FHE; only the outcome is decrypted.</div>
             <div><b>Ladder bosses</b> pick their moves with on-chain encrypted randomness. Nobody can know them.</div>
             <div><b>When the match ends</b>, every sealed move is made public, so anyone can re-check the fight.</div>
+            <div><b>Every mode</b> — training, Practice and Ranked — plays on-chain. Only Ranked counts for the leaderboard.</div>
           </div>
           <div class="obrow"><button class="obback">BACK</button><button class="obnext primary">NEXT</button></div>
         </div>
@@ -136,79 +162,156 @@
     </div>
 
     <!-- ===================== MENUS ===================== -->
-    <div id="menu">
-      <div class="logo">BLOOD<span>LOCK</span></div>
-      <div class="tagline">every clash is sealed · settled on <b>Zama FHEVM</b></div>
-      <div class="screen" id="scr-title">
-        <div class="modes">
-          <button data-go="ladder" class="big">SOLO LADDER<small>8 floors · permadeath · FHE-random bosses</small></button>
-          <button data-go="versus" class="big">VERSUS<small>1v1 online · sealed Clashes</small></button>
-          <button data-go="training">TRAINING<small>learn every move</small></button>
-          <button data-go="how">HOW TO PLAY<small>rules · onboarding</small></button>
-          <button data-go="board" class="wide">LEADERBOARD</button>
-        </div>
-        <div class="netrow">
-          <div class="seg">
-            <button data-net="practice" class="on">PRACTICE<small>off-chain</small></button>
-            <button data-net="ranked">RANKED<small>Zama · Sepolia · gasless</small></button>
-          </div>
-          <div class="wallet"></div>
-        </div>
+    <div id="menu" class="hidden">
+      <div class="topbar">
+        <div class="minilogo">BLOOD<span>LOCK</span></div>
+        <div class="crumb"></div>
+        <div class="profile"><span class="pnet"></span><b class="pname"></b></div>
       </div>
-      <div class="screen hidden" id="scr-select">
-        <div class="h">CHOOSE YOUR FIGHTER</div>
-        <div class="cards"></div>
-        <div class="stylepick">
-          <div class="h2">HIDDEN STYLE <small>sealed at match start · winning a Secret Commit with it deals +50%</small></div>
+
+      <!-- main menu -->
+      <section class="screen" id="scr-main" data-title="MAIN MENU">
+        <nav class="mlist">
+          <button data-go="ladder" data-desc="Eight floors of bosses who choose their moves with on-chain encrypted randomness. Lose once and the run is over."><span>THE LADDER</span><small>SOLO · 8 FLOORS · PERMADEATH</small></button>
+          <button data-go="versus" data-desc="1v1 against a friend over a direct peer-to-peer link. Every Secret Commit is resolved under FHE by the contract, in Practice and Ranked."><span>VERSUS</span><small>1V1 ONLINE · SEALED CLASHES</small></button>
+          <button data-go="training" data-desc="Ten quick drills: movement, every strike, blocking, both powers, a Secret Commit and a counter."><span>TRAINING</span><small>LEARN EVERY MOVE</small></button>
+          <button data-go="board" data-desc="Ladder clears and versus records, read straight from the chain. Proof-verified results only."><span>LEADERBOARD</span><small>ON-CHAIN RESULTS</small></button>
+          <button data-go="how" data-desc="Rules, controls and what Zama FHE does in this game."><span>HOW TO PLAY</span><small>RULES · CONTROLS · FHE</small></button>
+          <button data-go="options" data-desc="Graphics quality, sound, on-screen controls, fullscreen, intro and onboarding."><span>OPTIONS</span><small>GRAPHICS · SOUND · CONTROLS</small></button>
+        </nav>
+        <div class="netcycle" data-nav data-cycle data-desc="Every mode plays on-chain with Zama FHE, gas sponsored. PRACTICE is unranked; RANKED counts for the ladder and the leaderboard."><span class="nl">MODE</span><i class="arr">◀</i><b class="nv"></b><i class="arr">▶</i><small class="ns"></small></div>
+        <div class="mdesc"><p></p></div>
+        <div class="wallet"></div>
+      </section>
+
+      <!-- character select -->
+      <section class="screen hidden" id="scr-select" data-title="CHOOSE YOUR FIGHTER">
+        <div class="selname" style="--c:#fff"><div class="sn"></div><div class="st"></div></div>
+        <div class="selinfo">
+          <div class="sb"></div>
+          <div class="stat"><span>SPEED</span><i><b class="spd"></b></i></div>
+          <div class="stat"><span>POWER</span><i><b class="pwr"></b></i></div>
+          <div class="sl"><em>MOVES</em><span class="smv"></span></div>
+          <div class="sl"><em>POWERS</em><span class="spw"></span></div>
+          <div class="sl"><em>FINISHER</em><span class="sfn"></span></div>
+        </div>
+        <div class="rival"><div class="rq"><i>?</i></div><b class="rt">SEALED OPPONENT</b><small class="rs"></small></div>
+        <div class="grid"></div>
+        <div class="selrow"><button class="back">BACK</button><button class="pickgo primary">SELECT</button></div>
+        <div class="stylestep hidden">
+          <div class="ssh">SEAL YOUR HIDDEN STYLE</div>
+          <div class="sss">Sealed with FHE when the match starts. Win a Secret Commit with this style and it deals <b>+50%</b>.</div>
           <div class="styles">
-            <button data-style="0">STRIKE</button><button data-style="1">GRAB</button><button data-style="2">EVADE</button>
+            <button data-style="0"><i class="ic">✊</i><b>STRIKE</b><small>beats GRAB</small></button>
+            <button data-style="1"><i class="ic">✋</i><b>GRAB</b><small>beats EVADE</small></button>
+            <button data-style="2"><i class="ic">💨</i><b>EVADE</b><small>beats STRIKE</small></button>
+          </div>
+          <div class="row"><button class="sback">BACK</button><button class="go primary">FIGHT</button></div>
+        </div>
+      </section>
+
+      <!-- the ladder tower -->
+      <section class="screen hidden" id="scr-ladder" data-title="THE LADDER">
+        <div class="tower"></div>
+        <div class="floorinfo"></div>
+        <div class="row"><button class="back">BACK</button><button class="go primary">ENTER</button></div>
+      </section>
+
+      <!-- versus lobby -->
+      <section class="screen hidden" id="scr-versus" data-title="VERSUS">
+        <div class="vsbox">
+          <div class="vscol">
+            <div class="vsh">HOST</div>
+            <p>Open a room and send the 5-letter code to your rival.</p>
+            <button class="hostbtn primary">CREATE ROOM</button>
+          </div>
+          <div class="or">OR</div>
+          <div class="vscol">
+            <div class="vsh">JOIN</div>
+            <p>Enter the code your rival gave you.</p>
+            <div class="joinrow"><input class="code" maxlength="5" placeholder="CODE" data-enter=".joinbtn" autocomplete="off" autocapitalize="characters" spellcheck="false" /><button class="joinbtn">JOIN</button></div>
           </div>
         </div>
-        <div class="row"><button class="back">BACK</button><button class="go primary">FIGHT</button></div>
-      </div>
-      <div class="screen hidden" id="scr-ladder">
-        <div class="h">THE LADDER</div>
-        <div class="tower"></div>
-        <div class="row"><button class="back">BACK</button><button class="go primary">ENTER</button></div>
-      </div>
-      <div class="screen hidden" id="scr-versus">
-        <div class="h">VERSUS</div>
-        <div class="vsbox">
-          <button class="hostbtn primary">CREATE ROOM</button>
-          <div class="or">or</div>
-          <div class="joinrow"><input class="code" maxlength="5" placeholder="ROOM CODE" /><button class="joinbtn">JOIN</button></div>
-          <div class="vsstatus"></div>
-        </div>
+        <div class="vsstatus"></div>
         <div class="row"><button class="back">BACK</button></div>
-      </div>
-      <div class="screen hidden" id="scr-board">
-        <div class="h">LEADERBOARD <small>on-chain, proof-verified results only</small></div>
-        <div class="board"></div>
+      </section>
+
+      <section class="screen hidden" id="scr-board" data-title="LEADERBOARD">
+        <div class="board" data-nav data-scroll tabindex="-1"></div>
         <div class="row"><button class="back">BACK</button></div>
-      </div>
-      <div class="screen hidden" id="scr-how">
-        <div class="h">HOW TO PLAY</div>
-        <div class="how">
-          <p><b>Brawl.</b> Real-time, best of 3 rounds, 2 minutes each. Punches, kicks and powers take <i>Health</i>. Blocking (<kbd>S</kbd>) soaks hits but drains your <i>Guard</i> (thin cyan bar); an empty Guard gets crushed.</p>
-          <p><b>Controls.</b> <kbd>A</kbd>/<kbd>D</kbd> move · <kbd>S</kbd> block · <kbd>J</kbd> jab · <kbd>K</kbd> cross · <kbd>L</kbd> kick · <kbd>U</kbd> uppercut · <kbd>I</kbd> / <kbd>O</kbd> your two powers (fireball, lightning, teleport, hammer throw… each fighter has its own) · <kbd>SPACE</kbd> Secret Commit.</p>
+      </section>
+
+      <section class="screen hidden" id="scr-how" data-title="HOW TO PLAY">
+        <div class="how" data-nav data-scroll tabindex="-1">
+          <p><b>Brawl.</b> Real-time, best of 3 rounds, 2 minutes each. Punches, kicks and powers take <i>Health</i>. Blocking soaks hits but drains your <i>Guard</i> (thin cyan bar); an empty Guard gets crushed.</p>
+          <div class="ctrls">
+            <div><em>KEYBOARD</em><span><kbd>A</kbd><kbd>D</kbd> move · <kbd>S</kbd> block · <kbd>J</kbd> jab · <kbd>K</kbd> cross · <kbd>L</kbd> kick · <kbd>U</kbd> uppercut · <kbd>I</kbd><kbd>O</kbd> powers · <kbd>SPACE</kbd> Secret Commit · <kbd>ESC</kbd> pause</span></div>
+            <div><em>CONTROLLER</em><span>stick / D-pad move · ↓ or LT block · <kbd>X</kbd> jab · <kbd>Y</kbd> cross · <kbd>A</kbd> kick · <kbd>B</kbd> uppercut · <kbd>LB</kbd><kbd>RB</kbd> powers · <kbd>RT</kbd> Secret Commit · <kbd>START</kbd> pause</span></div>
+            <div><em>TOUCH</em><span>left thumb-stick moves (pull down to block) · right buttons attack · 🔒 Secret Commit · hold landscape</span></div>
+          </div>
           <p><b>Secret Commit.</b> Landing hits fills your meter. Full meter + <kbd>SPACE</kbd>: time stops and you seal a hidden style — <b>STRIKE</b>, <b>GRAB</b> or <b>EVADE</b> — plus a Rage bet (0–4). Your rival gets a few seconds to seal a counter.
             STRIKE beats GRAB · GRAB beats EVADE · EVADE beats STRIKE. The winner deals <b>10 + 8 × bet</b>, +50% with their sealed Hidden Style. Read it right as the defender and the hit reverses onto the attacker. Each fighter has <b>3 per match</b>.</p>
-          <p><b>Why Zama.</b> In Ranked, styles, bets, Rage and your Hidden Style are encrypted with FHE and resolved inside the contract. Only the outcome is decrypted (with a KMS proof the contract checks). When the match ends, every sealed move becomes public so anyone can re-check it. Ladder bosses choose with on-chain encrypted randomness — not even we know them.</p>
-          <p><b>On-chain, gasless.</b> Your fighter account lives in this browser and is upgraded to a smart account with EIP-7702. Every ~3 s your moves are batched into a hash-chained transaction; the BLOODLOCK relayer pays all gas.</p>
+          <p><b>Why Zama.</b> In every match, styles, bets, Rage and your Hidden Style are encrypted with FHE and resolved inside the contract. Only the outcome is decrypted (with a KMS proof the contract checks). When the match ends, every sealed move becomes public so anyone can re-check it. Ladder bosses choose with on-chain encrypted randomness — not even we know them.</p>
+          <p><b>On-chain, gasless.</b> Your fighter account lives in this browser and is upgraded to a smart account with EIP-7702. Every ~3 s your moves are batched into a hash-chained transaction; the BLOODLOCK relayer pays all gas. Training, Practice and Ranked all play on Sepolia; Practice and training are unranked (no ladder progress, no leaderboard), Ranked counts.</p>
           <p><b>Ladder.</b> 8 floors, each a best-of-3 against a tougher boss. Lose once and the run is over.</p>
         </div>
         <div class="row"><button class="back">BACK</button><button class="reonboard">REPLAY ONBOARDING</button><button class="howtrain primary">TRAINING</button></div>
-      </div>
-      <div class="screen hidden" id="scr-result">
+      </section>
+
+      <section class="screen hidden" id="scr-options" data-title="OPTIONS">
+        <div class="opts">
+          <div class="opt" data-nav data-cycle data-opt="gfx"><span>GRAPHICS</span><i class="arr">◀</i><b></b><i class="arr">▶</i><small></small></div>
+          <div class="opt" data-nav data-cycle data-opt="sound"><span>SOUND</span><i class="arr">◀</i><b></b><i class="arr">▶</i><small></small></div>
+          <div class="opt" data-nav data-cycle data-opt="touch"><span>TOUCH CONTROLS</span><i class="arr">◀</i><b></b><i class="arr">▶</i><small></small></div>
+          <div class="opt" data-nav data-cycle data-opt="shake"><span>SCREEN SHAKE</span><i class="arr">◀</i><b></b><i class="arr">▶</i><small></small></div>
+          <button class="optbtn" data-act="fullscreen">FULLSCREEN</button>
+          <button class="optbtn" data-act="intro">REPLAY INTRO</button>
+          <button class="optbtn" data-act="onboard">REPLAY ONBOARDING</button>
+        </div>
+        <div class="row"><button class="back">BACK</button></div>
+      </section>
+
+      <section class="screen hidden" id="scr-result" data-title="RESULTS">
         <div class="resulttitle"></div>
         <div class="resultsub"></div>
         <div class="revealtable"></div>
         <div class="txs"></div>
         <div class="row"><button class="share">SHARE</button><button class="again primary">CONTINUE</button><button class="home">MENU</button></div>
-      </div>
-      <div class="foot">BLOODLOCK · Zama Developer Program S5 · 3D models generated with Meshy (CC BY 4.0)</div>
+      </section>
     </div>
 
+    <!-- ===================== VS SCREEN ===================== -->
+    <div id="vs" class="hidden">
+      <div class="vsside l"><div class="vsbg"></div><img alt="" /><div class="vsn"><b></b><small></small><em></em></div></div>
+      <div class="vsside r"><div class="vsbg"></div><img alt="" /><div class="vsn"><b></b><small></small><em></em></div></div>
+      <div class="vsmid"><span>V</span><span>S</span></div>
+      <div class="vsfoot"></div>
+      <div class="vsseal">🔒 HIDDEN STYLES SEALED</div>
+    </div>
+
+    <!-- ===================== PAUSE ===================== -->
+    <div id="pause" class="hidden">
+      <div class="pcard">
+        <div class="ph">PAUSED</div>
+        <div class="pnote"></div>
+        <button class="presume primary">RESUME</button>
+        <button class="pmoves">MOVE LIST</button>
+        <button class="popts">OPTIONS</button>
+        <button class="pquit">QUIT MATCH</button>
+        <div class="movelist hidden" data-nav data-scroll tabindex="-1"></div>
+      </div>
+    </div>
+
+    <!-- ===================== MODAL ===================== -->
+    <div id="modal" class="hidden">
+      <div class="mcard"><div class="mh"></div><div class="mt"></div><div class="row"><button class="mno">CANCEL</button><button class="myes primary">CONFIRM</button></div></div>
+    </div>
+
+    <!-- ===================== ROTATE ===================== -->
+    <div id="rotate"><div class="phone"><i></i></div><b>ROTATE YOUR DEVICE</b><small>BLOODLOCK is played in landscape</small></div>
+
+    <div id="hints"></div>
+    <div id="fade"></div>
     <div id="loading" class="hidden"><div class="spin"></div><div class="ltext">Loading…</div></div>
     <div id="toast"></div>
     <script type="module" src="/src/main.ts"></script>

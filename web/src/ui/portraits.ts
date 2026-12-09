@@ -12,7 +12,11 @@ import type { FighterDef } from "../data/fighters";
 const W = 360,
   H = 300;
 
-export async function renderPortraits(defs: FighterDef[], env: EnvSpec, onReady: (id: number, url: string) => void) {
+const VW = 400,
+  VH = 600;
+
+/** tile: head-to-belt 3/4 shot · vs: a taller, low-angle head-to-knee hero shot for the VS screen */
+export async function renderPortraits(defs: FighterDef[], env: EnvSpec, onReady: (id: number, url: string, vs: string) => void) {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -62,8 +66,26 @@ export async function renderPortraits(defs: FighterDef[], env: EnvSpec, onReady:
     camera.position.set(target.x + 0.15 * span, target.y + 0.12 * span, target.z + dist);
     camera.lookAt(target);
 
+    r.setSize(W, H, false);
+    camera.aspect = W / H;
+    camera.updateProjectionMatrix();
     r.render(scene, camera);
-    onReady(def.id, canvas.toDataURL("image/webp", 0.9));
+    const tile = canvas.toDataURL("image/webp", 0.9);
+
+    // the VS hero shot: lower and a little further, looking up
+    f.play("stance", 0);
+    f.root.rotation.y = -0.32;
+    f.mixer.update(0.6);
+    f.root.updateMatrixWorld(true);
+    r.setSize(VW, VH, false);
+    camera.aspect = VW / VH;
+    camera.updateProjectionMatrix();
+    const vt = new THREE.Vector3(0, hipsY + span * 0.15, 0);
+    const vd = (span * 3.05) / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    camera.position.set(0.12 * span, hipsY - span * 0.35, vd);
+    camera.lookAt(vt);
+    r.render(scene, camera);
+    onReady(def.id, tile, canvas.toDataURL("image/webp", 0.88));
     f.dispose(scene);
     await new Promise((res) => setTimeout(res, 30)); // let the page breathe between fighters
   }

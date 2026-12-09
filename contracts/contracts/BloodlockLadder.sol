@@ -21,8 +21,19 @@ contract BloodlockLadder is BloodlockCore {
     /// @param fighter roster id 0..3
     /// @param style your sealed Hidden Style (0..2)
     function startLadder(uint8 fighter, externalEuint8 style, bytes calldata proof) external returns (uint256 id) {
-        id = _newMatch(fighter, Status.ACTIVE);
-        uint8 floor = ladderFloor[msg.sender];
+        id = _start(fighter, ladderFloor[msg.sender], true, style, proof);
+    }
+
+    /// @notice Practice (and the training room): an unranked match on any floor, with exactly the same on-chain
+    ///         rules — FHE-random boss, sealed Commits, KMS-verified results, the full reveal — but it never
+    ///         touches your ladder run or the leaderboard.
+    function startPractice(uint8 fighter, uint8 floor, externalEuint8 style, bytes calldata proof) external returns (uint256 id) {
+        if (floor > TOP_FLOOR) revert BadArg();
+        id = _start(fighter, floor, false, style, proof);
+    }
+
+    function _start(uint8 fighter, uint8 floor, bool ranked, externalEuint8 style, bytes calldata proof) internal returns (uint256 id) {
+        id = _newMatch(fighter, Status.ACTIVE, ranked);
         matches[id].floor = floor;
         BloodlockRules.initPlayer(sides[id][0], fighter, PLAYER_HP, style, proof);
         // boss: fighter cycles through the roster, HP grows each floor, style is FHE-random
@@ -45,6 +56,7 @@ contract BloodlockLadder is BloodlockCore {
     }
 
     function _record(uint256 id, uint8 winnerSide) internal override {
+        if (!matches[id].ranked) return; // Practice: nothing to record
         address p = sides[id][0].player;
         uint8 floor = matches[id].floor;
         if (winnerSide == 0) {

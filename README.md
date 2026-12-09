@@ -35,7 +35,7 @@ zama/
   Each fighter gets **3 Commits per match**: they are the big, encrypted swings.
 * **Solo Ladder.** 8 floors. Each floor is a best-of-3 against a smarter boss. One loss ends the run (permadeath).
 * **Versus.** 1v1 online. Create a room, share the 5-letter code, fight. It runs peer-to-peer (WebRTC), with no game server.
-* **Practice vs Ranked.** Practice runs the same rules off-chain. Ranked runs every Commit, round and move through Sepolia.
+* **Everything is on-chain.** Training, Practice and Ranked all run every Hidden Style, Commit, round and move through Sepolia, gas sponsored. Practice is unranked (`startPractice`, `createPvp(…, ranked = false)`): same FHE rules and reveal, but it never touches ladder progress, W/L or the leaderboard. Ranked counts.
 * **Onboarding + Training.** A first-visit walkthrough creates your fighter account. Then a training room checks off every control, from walking to sealing a counter.
 
 ## Why it needs FHE
@@ -75,8 +75,8 @@ results cannot be forged.
 
 | Contract | Address |
 |---|---|
-| `BloodlockLadder` — solo run vs FHE-random bosses | [`0x8cA20AD8DEE846fF27050f84A03b4574537db1A5`](https://sepolia.etherscan.io/address/0x8cA20AD8DEE846fF27050f84A03b4574537db1A5) |
-| `BloodlockVersus` — 1v1 duels | [`0x707a8f9786d1d4B1cAAb8F69D6be80b1a5fD0f63`](https://sepolia.etherscan.io/address/0x707a8f9786d1d4B1cAAb8F69D6be80b1a5fD0f63) |
+| `BloodlockLadder` — solo run vs FHE-random bosses | [`0x49F27ad34852d6c747b2075CdC77AfAfc496b0E8`](https://sepolia.etherscan.io/address/0x49F27ad34852d6c747b2075CdC77AfAfc496b0E8) |
+| `BloodlockVersus` — 1v1 duels | [`0x29945e362f42723D6668a3E2DB67F8a44C555A25`](https://sepolia.etherscan.io/address/0x29945e362f42723D6668a3E2DB67F8a44C555A25) |
 | `BloodlockRules` — every FHE computation (shared library) | [`0x7D9b9b5AA69CE7072479e70d7e678304A9285F92`](https://sepolia.etherscan.io/address/0x7D9b9b5AA69CE7072479e70d7e678304A9285F92) |
 | `BloodlockMoveLog` — hash-chained brawl moves | [`0xe7F96F453eE1103CE9120A639B2ED29139F8C3C8`](https://sepolia.etherscan.io/address/0xe7F96F453eE1103CE9120A639B2ED29139F8C3C8) |
 | `BloodlockAccount` — EIP-7702 delegate for gasless play | [`0xB911f6524D9a31E81d1ae295010dbdA601A325e5`](https://sepolia.etherscan.io/address/0xB911f6524D9a31E81d1ae295010dbdA601A325e5) |

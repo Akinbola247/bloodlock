@@ -142,7 +142,10 @@ export class Hud {
 
   /** "SPACE — SECRET COMMIT" prompt when my meter is full */
   commitReady(on: boolean) {
-    if (this.changed("cr", on ? 1 : 0)) $(".commitready", this.root).classList.toggle("show", on);
+    if (this.changed("cr", on ? 1 : 0)) {
+      $(".commitready", this.root).classList.toggle("show", on);
+      document.body.classList.toggle("commit-ready", on);
+    }
   }
 
   banner(text: string, cls = "", ms = 1100) {
@@ -267,6 +270,10 @@ export class Hud {
         const k: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, KeyJ: 0, KeyK: 1, KeyL: 2 };
         if (e.code in k) {
           move = k[e.code];
+          refresh();
+        }
+        if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+          move = move < 0 ? (e.code === "ArrowLeft" ? 2 : 0) : (move + (e.code === "ArrowLeft" ? 2 : 1)) % 3;
           refresh();
         }
         if (e.code === "ArrowUp") bet = Math.min(rage, MAX_BET, bet + 1);

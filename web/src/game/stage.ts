@@ -58,7 +58,13 @@ export class Stage {
   busy = false;
 
   constructor(container: HTMLElement) {
-    const gfx = new URLSearchParams(location.search).get("gfx");
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem("bloodlock.gfx");
+    } catch {
+      /* private mode */
+    }
+    const gfx = new URLSearchParams(location.search).get("gfx") ?? (saved === "low" || saved === "high" ? saved : null);
     const mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
     const weak = mobile || (navigator.hardwareConcurrency || 8) <= 4;
     this.lowPower = gfx === "low" || (gfx !== "high" && gfx !== "ultra" && weak);
@@ -145,7 +151,8 @@ export class Stage {
       this.tier = t;
       this.applyTier(true);
       const ms = cost();
-      if (ms < (t >= 4 ? 7 : 9)) {
+      // phones: a slightly looser budget (the governor steps down within ~2 s if a tier cannot hold 60 fps)
+      if (ms < (t >= 4 ? 7 : this.lowPower ? 12 : 9)) {
         pick = t;
         break;
       }
@@ -225,6 +232,54 @@ export class Stage {
     }
   }
 
+  /** Menu / attract camera: ease toward a pose (no fighter framing). `rate` is how quickly it catches up. */
+  cinematic(pos: THREE.Vector3, look: THREE.Vector3, dt: number, rate = 2.2) {
+    const k = 1 - Math.exp(-dt * rate);
+    this.camPos.lerp(pos, k);
+    this.camTarget.lerp(look, k);
+    this.camera.position.copy(this.camPos);
+    if (this.shake > 0) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+      this.shake = Math.max(0, this.shake - dt * 1.8);
+    }
+    this.camera.lookAt(this.camTarget);
+    const kp = this.arena.lighting.key.pos;
+    this.key.target.position.set(look.x, 0.8, 0);
+    this.key.position.set(look.x + kp[0], kp[1], kp[2]);
+  }
+
+  /** menus light the showcase fighters a little hotter than a fight (intensity only: no recompiles) */
+  menuLight(k: number) {
+    const L = this.arena.lighting;
+    this.key.intensity = L.key.intensity * (1 + 0.7 * k);
+    this.hemi.intensity = L.hemi.intensity * (1 + 1.2 * k);
+  }
+
+  /** jump the camera (no easing) — used when a screen cuts rather than glides */
+  snapCamera(pos: THREE.Vector3, look: THREE.Vector3) {
+    this.camPos.copy(pos);
+    this.camTarget.copy(look);
+  }
+
+  /** the arena's baked environment, for props that want the same reflections */
+  get envMap() {
+    return this.envTex;
+  }
+
+  /** Options menu: AUTO lets the governor pick, LOW / HIGH pin a tier. */
+  setGfx(mode: "auto" | "low" | "high") {
+    this.auto = mode === "auto";
+    this.samples = [];
+    this.failed.clear();
+    this.probing = false;
+    this.dropFrom = 0;
+    if (mode === "low") this.tier = 1;
+    else if (mode === "high") this.tier = this.lowPower ? 3 : 4;
+    else this.tier = Math.min(this.ceiling, Math.max(this.tier, this.lowPower ? 1 : 2));
+    this.applyTier();
+  }
+
   /** kept for callers; each fighter now carries its own accent rim in its material */
   setAccents(_a: string, _b: string) {}
 
@@ -237,8 +292,10 @@ export class Stage {
     }
   }
 
+  /** Options → screen shake off sets this to 0 */
+  shakeScale = 1;
   addShake(amount: number) {
-    this.shake = Math.min(this.shake + amount, 0.5);
+    this.shake = Math.min(this.shake + amount * this.shakeScale, 0.5);
   }
 
   /** Screen-space impact: chromatic aberration + radial blur pulse, optional flash. */

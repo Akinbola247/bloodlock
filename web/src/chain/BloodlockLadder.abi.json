@@ -482,6 +482,11 @@
     "type": "uint64"
    },
    {
+    "internalType": "bool",
+    "name": "ranked",
+    "type": "bool"
+   },
+   {
     "internalType": "address",
     "name": "winner",
     "type": "address"
@@ -672,6 +677,40 @@
    }
   ],
   "name": "startLadder",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "id",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "nonpayable",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "uint8",
+    "name": "fighter",
+    "type": "uint8"
+   },
+   {
+    "internalType": "uint8",
+    "name": "floor",
+    "type": "uint8"
+   },
+   {
+    "internalType": "externalEuint8",
+    "name": "style",
+    "type": "bytes32"
+   },
+   {
+    "internalType": "bytes",
+    "name": "proof",
+    "type": "bytes"
+   }
+  ],
+  "name": "startPractice",
   "outputs": [
    {
     "internalType": "uint256",

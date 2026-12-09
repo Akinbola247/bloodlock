@@ -513,6 +513,49 @@ function chargeLoop(): Key[] {
   ];
 }
 
+// ------------------------------------------------------------------ front end
+function selectPose(): Key[] {
+  // character-select lock-in: gather low, then explode up into a roaring, arms-wide power pose and hold it
+  const gather = S({
+    hips: { pos: [0, -0.26, -0.02], rot: [16, -6, 0] },
+    spine: [24, 4, 0],
+    head: [20, 0, 0],
+    look: 0,
+    shrug: [12, 12],
+    l: { dir: [-0.55, -0.35, 0.75], reach: 0.55, pole: [0.9, -0.6, 0.1] },
+    r: { dir: [0.55, -0.35, 0.75], reach: 0.55, pole: [-0.9, -0.6, 0.1] },
+    lf: { pos: [0.13, 0, 0.1], yaw: 6, heel: 0 },
+    rf: { pos: [-0.13, 0, -0.08], yaw: -14, heel: 0 },
+  });
+  const roar = S({
+    hips: { pos: [0, -0.1, -0.03], rot: [-6, -4, 0] },
+    spine: [-16, 2, 0],
+    head: [-22, 0, 0],
+    look: 0,
+    shrug: [30, 30],
+    l: { dir: [0.92, 0.5, 0.25], reach: 0.97, pole: [0.25, -1, -0.5], twist: 0 },
+    r: { dir: [-0.92, 0.5, 0.25], reach: 0.97, pole: [-0.25, -1, -0.5], twist: 0 },
+    lf: { pos: [0.17, 0, 0.12], yaw: 12, heel: 0 },
+    rf: { pos: [-0.17, 0, -0.1], yaw: -22, heel: 0 },
+  });
+  // double-biceps flex: elbows out at shoulder height, fists up by the ears
+  const flex = P(roar, {
+    hips: { pos: [0, -0.12, -0.02] },
+    spine: [-6, 2, 0],
+    head: [-4, 0, 0],
+    l: { dir: [0.75, 0.62, 0.2], reach: 0.5, pole: [0.6, -0.9, -0.2], twist: 20 },
+    r: { dir: [-0.75, 0.62, 0.2], reach: 0.5, pole: [-0.6, -0.9, -0.2], twist: 20 },
+  });
+  return [
+    { t: 0, pose: S() },
+    { t: 0.28, pose: gather, ease: "out" },
+    { t: 0.5, pose: roar, ease: "snap" },
+    { t: 1.25, pose: P(roar, { head: [-26, 0, 0], shrug: [34, 34] }), ease: "inOut" },
+    { t: 1.6, pose: flex, ease: "out" },
+    { t: 2.4, pose: P(flex, { hips: { pos: [0, -0.14, -0.02] } }), ease: "inOut" },
+  ];
+}
+
 /** Build every clip for one fighter. `walkSpeed` is in model units per second (keeps feet from skating). */
 export function buildMoves(model: THREE.Object3D, walkSpeed: number) {
   const rig = new Rig(model);
@@ -539,6 +582,7 @@ export function buildMoves(model: THREE.Object3D, walkSpeed: number) {
     ["vanish", vanish()],
     ["grab", grab()],
     ["charge", chargeLoop()],
+    ["select", selectPose()],
   ];
   return { rig, clips: new Map(defs.map(([n, k]) => [n, rig.clip(n, k)])) };
 }

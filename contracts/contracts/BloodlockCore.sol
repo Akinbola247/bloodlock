@@ -37,6 +37,7 @@ abstract contract BloodlockCore is ZamaEthereumConfig {
         uint8 attacker; // side that launched the pending Secret Commit
         uint16 clashIndex;
         uint64 deadline; // Versus: unix time by which the other side must seal / report
+        bool ranked; // false = Practice / Training: same on-chain rules, no ladder progress, no W/L, no leaderboard
         address winner;
         euint8 pendingOutcome;
         euint8 pendingDamage;
@@ -127,7 +128,7 @@ abstract contract BloodlockCore is ZamaEthereumConfig {
 
     // (rounds: `reportRound(id, result)` lives in Ladder / Versus — 1 = side 0 won, 2 = side 1 won, 3 = draw)
 
-    /// @notice Give up the current match (counts as a loss; ends a Ladder run).
+    /// @notice Give up the current match (counts as a loss; a Ranked forfeit ends the Ladder run).
     function forfeit(uint256 id) external {
         Status st = matches[id].status;
         if (st != Status.ACTIVE && st != Status.RESOLVING) revert WrongStatus();
@@ -138,11 +139,12 @@ abstract contract BloodlockCore is ZamaEthereumConfig {
 
     // ================================================================== internals
 
-    function _newMatch(uint8 fighter, Status st) internal returns (uint256 id) {
+    function _newMatch(uint8 fighter, Status st, bool ranked) internal returns (uint256 id) {
         if (fighter >= ROSTER) revert BadFighter();
         if (activeMatch[msg.sender] != 0) revert AlreadyInMatch();
         id = ++matchCount;
         matches[id].status = st;
+        matches[id].ranked = ranked;
         activeMatch[msg.sender] = id;
     }
 

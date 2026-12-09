@@ -15,9 +15,6 @@ export type NetMsg =
   | { t: "power"; kind: "p1" | "p2"; x: number; f: number }
   /** I launched a Secret Commit (attacker = my side) */
   | { t: "commit"; attacker: 0 | 1 }
-  /** practice commit-reveal of the sealed choice */
-  | { t: "seal"; h: string }
-  | { t: "reveal"; move: number; bet: number; salt: string }
   /** a round ended (KO: sent by the knocked-out side; time: by the host) */
   | { t: "round"; result: 1 | 2 | 3; reason: "KO" | "TIME" }
   | { t: "rematch" }
@@ -25,7 +22,7 @@ export type NetMsg =
 
 const PREFIX = "bloodlock-v1-";
 /** messages that are awaited with next(): kept until consumed, so an early arrival is never lost */
-const BUFFERED = new Set<NetMsg["t"]>(["hello", "match", "ready", "seal", "reveal"]);
+const BUFFERED = new Set<NetMsg["t"]>(["hello", "match", "ready"]);
 
 export class Room {
   peer!: Peer;
@@ -33,7 +30,7 @@ export class Room {
   code = "";
   isHost = false;
   private handlers: ((m: NetMsg) => void)[] = [];
-  /** handshake / commit-reveal messages nobody was waiting for yet (the rival can be a few ms ahead of us) */
+  /** handshake messages nobody was waiting for yet (the rival can be a few ms ahead of us) */
   private inbox: NetMsg[] = [];
   private guestWaiters: (() => void)[] = [];
   onClose?: () => void;
@@ -134,10 +131,4 @@ export class Room {
       /* ignore */
     }
   }
-}
-
-export async function commitHash(move: number, bet: number, salt: string) {
-  const d = new TextEncoder().encode(`${move}:${bet}:${salt}`);
-  const h = await crypto.subtle.digest("SHA-256", d);
-  return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, "0")).join("");
 }

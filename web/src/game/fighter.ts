@@ -22,9 +22,11 @@ function addRim(mat: THREE.Material, color: string) {
       "#include <emissivemap_fragment>",
       `#include <emissivemap_fragment>
       {
-        float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0., 1.);
+        // the smooth geometric normal, not the normal-mapped one: normal-map detail at the silhouette made the
+        // rim sparkle (very visible when a phone upscales the frame)
+        float facing = clamp(dot(nonPerturbedNormal, normalize(vViewPosition)), 0., 1.);
         float fr = pow(1. - facing, 3.);
-        totalEmissiveRadiance += uRim * fr * (.45 + .55 * clamp(normal.y + .35, 0., 1.));
+        totalEmissiveRadiance += uRim * fr * (.45 + .55 * clamp(nonPerturbedNormal.y + .35, 0., 1.));
       }`,
     );
   };

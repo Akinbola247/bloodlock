@@ -8,9 +8,9 @@ import type { Fx } from "./fx";
 import type { Hud } from "../ui/hud";
 import { moveName } from "../ui/hud";
 import type { Backend, CommitOutcome } from "../chain/backend";
-import { resolveClash, START_RAGE, MAX_RAGE, MAX_BET, COMMITS } from "../chain/rules";
+import { START_RAGE, MAX_RAGE, MAX_BET, COMMITS } from "../chain/rules";
 import { ROUND_TIME, ROUNDS_TO_WIN, MAX_ROUNDS, type FighterDef } from "../data/fighters";
-import { Room, commitHash } from "../net/peer";
+import type { Room } from "../net/peer";
 
 export interface MatchSetup {
   mode: "ladder" | "pvp" | "training";
@@ -25,6 +25,17 @@ export interface MatchSetup {
   style: number;
   room?: Room;
   tags: [string, string];
+  /** continue an interrupted match (page reload): rounds/commits from the chain, private Rage + log from this browser */
+  resume?: MatchSnapshot;
+}
+
+/** what a reload needs to pick a match back up */
+export interface MatchSnapshot {
+  round: number;
+  wins: [number, number];
+  commitsLeft: [number, number];
+  rage: [number, number];
+  log: CommitLog[];
 }
 
 export interface CommitLog {
@@ -68,6 +79,7 @@ export class Match {
   onEvent?: (ev: MatchEvent) => void;
   /** training: no clock, no KO */
   practiceRoom = false;
+  private forfeiting = false;
   private rage: [number, number] = [START_RAGE, START_RAGE];
   private log: CommitLog[] = [];
   private txs: string[] = [];
@@ -110,13 +122,28 @@ export class Match {
     );
     this.powers.onHit = (h) => this.onPowerHit(h);
     s.matchId.then((id) => (this.matchId = id)).catch(() => undefined);
+    if (s.resume) {
+      const r = s.resume;
+      this.round = r.round;
+      this.wins = [...r.wins];
+      this.commitsLeft = [...r.commitsLeft];
+      this.rage = [...r.rage];
+      this.log = r.log.map((c) => ({ ...c }));
+    }
+  }
+
+  /** the state a reload needs (saved by the menu while a match runs) */
+  snapshot(): MatchSnapshot {
+    return { round: this.round, wins: [...this.wins], commitsLeft: [...this.commitsLeft], rage: [...this.rage], log: this.log.map((c) => ({ ...c })) };
+  }
+
+  /** the on-chain id, once the start transaction is mined */
+  get id() {
+    return this.matchId;
   }
 
   private get oppSide(): 0 | 1 {
     return (1 - this.s.mySide) as 0 | 1;
-  }
-  private get ranked() {
-    return this.s.backend.kind === "ranked" && this.s.mode !== "training";
   }
 
   async load() {
@@ -212,7 +239,7 @@ export class Match {
     if (ws !== null) this.wins[ws]++;
     this.logMove("round", result);
     this.flushMoves(true);
-    if (this.ranked) this.reports.push(this.s.matchId.then((id) => this.s.backend.reportRound(id, result)));
+    this.reports.push(this.s.matchId.then((id) => this.s.backend.reportRound(id, result)));
 
     const w = ws !== null ? this.f[ws] : null;
     const l = ws !== null ? this.f[(1 - ws) as 0 | 1] : null;
@@ -369,10 +396,8 @@ export class Match {
       }
     }
     // ---- the brawl, written on-chain every few seconds
-    if (this.ranked) {
-      this.moveT += dt;
-      if (this.moveT >= 3) this.flushMoves();
-    }
+    this.moveT += dt;
+    if (this.moveT >= 3) this.flushMoves();
   }
 
   private control(f: Fighter, dt: number, move: number, block: boolean, atk?: AttackKind) {
@@ -478,13 +503,12 @@ export class Match {
   // ======================================================================= on-chain move log
   /** 4 bytes per event: code, time since round start (1/10 s, u16), arg */
   private logMove(what: string, arg = 0) {
-    if (!this.ranked) return;
     const t = Math.min(65535, Math.round(this.roundT * 10));
     this.moves.push(MV[what] ?? 0, t >> 8, t & 255, Math.max(0, Math.min(255, Math.round(arg))));
   }
 
   private flushMoves(force = false) {
-    if (!this.ranked || !this.matchId) return;
+    if (!this.matchId) return;
     this.moveT = 0;
     // a position sample every batch, so an idle stretch still leaves a trace
     this.logMove("pos", Math.round((this.me.x + ARENA) * 25));
@@ -621,8 +645,7 @@ export class Match {
     };
     let out: CommitOutcome;
     try {
-      if (this.s.mode === "pvp" && this.s.backend.kind === "practice") out = await this.p2pCommit(choice.move, choice.bet, stageMsg);
-      else out = await this.s.backend.sealCommit(await this.s.matchId, mySide, attacker, choice.move, choice.bet, stageMsg);
+      out = await this.s.backend.sealCommit(await this.s.matchId, mySide, attacker, choice.move, choice.bet, stageMsg);
     } catch (e: any) {
       console.error(e);
       this.hud.clashStage(`⚠ ${e?.shortMessage || e?.message || e}`);
@@ -754,28 +777,6 @@ export class Match {
     this.phase = "brawl";
   }
 
-  /** Practice Versus: commit-reveal over the peer channel (Ranked uses the contract instead). */
-  private async p2pCommit(move: number, bet: number, stage: (m: string) => void): Promise<CommitOutcome> {
-    const room = this.s.room!;
-    const salt = crypto.getRandomValues(new Uint32Array(2)).join("-");
-    const myC = await commitHash(move, bet, salt);
-    const theirSealP = room.next("seal", 60000);
-    room.send({ t: "seal", h: myC });
-    stage("Sealed 🔒 waiting for your rival…");
-    const theirSeal = await theirSealP;
-    const theirRevealP = room.next("reveal", 30000);
-    room.send({ t: "reveal", move, bet, salt });
-    const rv = await theirRevealP;
-    if ((await commitHash(rv.move, rv.bet, rv.salt)) !== theirSeal.h) throw new Error("Rival's reveal does not match their seal");
-    const me = this.s.mySide;
-    // practice has no sealed Hidden Style between peers: the style bonus is a Ranked (FHE) feature
-    const mine = { move, bet, style: -1, rage: this.rage[me] };
-    const theirs = { move: rv.move, bet: rv.bet, style: -1, rage: this.rage[1 - me] };
-    const r = me === 0 ? resolveClash(mine, theirs) : resolveClash(theirs, mine);
-    this.rage[1 - me] = me === 0 ? r.rage2 : r.rage1;
-    return { outcome: r.outcome, damage: r.damage, oppMove: rv.move, oppBet: me === 0 ? r.bet2 : r.bet1 };
-  }
-
   // ======================================================================= end
   private async end(won: boolean, draw: boolean, note?: string) {
     if (this.phase === "over") return;
@@ -785,7 +786,7 @@ export class Match {
     this.hud.hideTraining();
     this.hud.ticker(note ?? "");
     this.flushMoves(true);
-    this.s.backend.finishMatch(won && !draw);
+    if (this.s.mode !== "training") this.s.backend.finishMatch(won && !draw);
     // the last round report settles the match on-chain; wait for it so the results can be decrypted
     if (this.reports.length) {
       this.hud.ticker("Settling the match on-chain…");
@@ -800,10 +801,16 @@ export class Match {
   }
 
   async forfeit() {
-    if (this.phase === "over") return;
+    if (this.phase === "over" || this.forfeiting) return;
+    // freeze the fight at once: nothing (an AI Commit, a round report) may be sent to a match being closed
+    this.forfeiting = true;
+    this.closeCommit();
+    this.phase = "roundEnd";
+    this.powers.clear();
+    this.hud.commitReady(false);
+    this.hud.ticker("Forfeiting on-chain…");
     try {
-      if (this.ranked && this.matchId) await this.s.backend.forfeit(this.matchId);
-      else if (this.s.mode === "ladder") await this.s.backend.forfeit("practice");
+      if (this.matchId) await this.s.backend.forfeit(this.matchId);
     } catch (e) {
       console.warn(e);
     }

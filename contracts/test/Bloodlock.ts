@@ -63,9 +63,9 @@ describe("BLOODLOCK (Ladder + Versus + gasless account + move log)", function ()
     await seal(def, id, attacker, dm, db);
     return resolve(id);
   }
-  async function pvp(style1 = STRIKE, style2 = STRIKE) {
+  async function pvp(style1 = STRIKE, style2 = STRIKE, ranked = true) {
     const s1 = await enc1(alice, style1);
-    await (await arena.connect(alice).createPvp(0, s1.handles[0], s1.inputProof)).wait();
+    await (await arena.connect(alice).createPvp(0, ranked, s1.handles[0], s1.inputProof)).wait();
     const id = await arena.matchCount();
     const s2 = await enc1(bob, style2);
     await (await arena.connect(bob).joinPvp(id, 1, s2.handles[0], s2.inputProof)).wait();
@@ -295,6 +295,62 @@ describe("BLOODLOCK (Ladder + Versus + gasless account + move log)", function ()
     expect((await ladder.matches(id)).winner).to.eq(ethers.ZeroAddress);
     expect(await ladder.ladderFloor(alice.address)).to.eq(0);
     await expect(ladder.connect(bob).reportRound(id, 1)).to.be.revertedWithCustomError(ladder, "WrongStatus");
+  });
+
+  // ---------------------------------------------------------------- practice (on-chain, unranked)
+  it("practice ladder: same on-chain Commits and reveal on any floor, never touches the run", async function () {
+    const s = await enc1(alice, GRAB, laddr);
+    await expect(ladder.connect(alice).startPractice(1, 8, s.handles[0], s.inputProof)).to.be.revertedWithCustomError(ladder, "BadArg");
+    await (await ladder.connect(alice).startPractice(1, 5, s.handles[0], s.inputProof)).wait();
+    const id = await ladder.matchCount();
+    const m0 = await ladder.matches(id);
+    expect(m0.ranked).to.eq(false);
+    expect(m0.floor).to.eq(5);
+    expect((await ladder.sides(id, 1)).hp).to.eq(60 + 5 * 15);
+    expect((await ladder.sides(id, 1)).fighter).to.eq(1);
+    // a sealed Commit against the FHE-random boss, verified with the KMS proof
+    await seal(alice, id, 0, STRIKE, 1, ladder);
+    const [o] = await resolve(id, ladder);
+    expect(o).to.be.within(0, 2);
+    await (await ladder.connect(alice).reportRound(id, 1)).wait();
+    await (await ladder.connect(alice).reportRound(id, 1)).wait();
+    const m = await ladder.matches(id);
+    expect(m.status).to.eq(DONE);
+    expect(m.winner).to.eq(alice.address);
+    expect(await ladder.ladderFloor(alice.address)).to.eq(0);
+    expect(await ladder.bestFloor(alice.address)).to.eq(0);
+    // the reveal still happens
+    const c = await ladder.clashLog(id, 0);
+    expect(Number(await fhevm.publicDecryptEuint(FhevmType.euint8, c.move1))).to.eq(STRIKE);
+    // a practice forfeit does not end a ranked run either
+    const r = await enc1(alice, GRAB, laddr);
+    await (await ladder.connect(alice).startLadder(1, r.handles[0], r.inputProof)).wait();
+    const rid = await ladder.matchCount();
+    expect((await ladder.matches(rid)).ranked).to.eq(true);
+    await (await ladder.connect(alice).reportRound(rid, 1)).wait();
+    await (await ladder.connect(alice).reportRound(rid, 1)).wait();
+    expect(await ladder.ladderFloor(alice.address)).to.eq(1);
+    const p = await enc1(alice, GRAB, laddr);
+    await (await ladder.connect(alice).startPractice(1, 0, p.handles[0], p.inputProof)).wait();
+    await (await ladder.connect(alice).forfeit(await ladder.matchCount())).wait();
+    expect(await ladder.ladderFloor(alice.address)).to.eq(1);
+  });
+
+  it("practice versus: a full on-chain duel that leaves W/L untouched", async function () {
+    const id = await pvp(STRIKE, STRIKE, false);
+    expect((await arena.matches(id)).ranked).to.eq(false);
+    await commit(id, 0, STRIKE, 1, GRAB, 0);
+    await bothReport(id, 1);
+    await bothReport(id, 1);
+    expect((await arena.matches(id)).status).to.eq(DONE);
+    expect(await arena.pvpWins(alice.address)).to.eq(0);
+    expect(await arena.pvpLosses(bob.address)).to.eq(0);
+    // ranked duels still count
+    const r = await pvp();
+    await bothReport(r, 1);
+    await bothReport(r, 1);
+    expect(await arena.pvpWins(alice.address)).to.eq(1);
+    expect(await arena.pvpLosses(bob.address)).to.eq(1);
   });
 
   // ---------------------------------------------------------------- on-chain move log

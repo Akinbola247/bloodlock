@@ -16,8 +16,9 @@ contract BloodlockVersus is BloodlockCore {
     mapping(address => uint32) public pvpLosses;
 
     /// @notice Open a lobby. Share the match id with your opponent.
-    function createPvp(uint8 fighter, externalEuint8 style, bytes calldata proof) external returns (uint256 id) {
-        id = _newMatch(fighter, Status.WAITING);
+    /// @param ranked true: the result counts for W/L and the leaderboard; false: a Practice duel with the same rules
+    function createPvp(uint8 fighter, bool ranked, externalEuint8 style, bytes calldata proof) external returns (uint256 id) {
+        id = _newMatch(fighter, Status.WAITING, ranked);
         BloodlockRules.initPlayer(sides[id][0], fighter, PLAYER_HP, style, proof);
         emit MatchCreated(id, msg.sender, fighter, 0);
     }
@@ -76,7 +77,7 @@ contract BloodlockVersus is BloodlockCore {
     function _afterSeal(uint256) internal pure override {}
 
     function _record(uint256 id, uint8 winnerSide) internal override {
-        if (winnerSide > 1) return;
+        if (winnerSide > 1 || !matches[id].ranked) return;
         pvpWins[sides[id][winnerSide].player]++;
         pvpLosses[sides[id][1 - winnerSide].player]++;
     }

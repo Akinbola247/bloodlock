@@ -392,6 +392,11 @@
     "type": "uint8"
    },
    {
+    "internalType": "bool",
+    "name": "ranked",
+    "type": "bool"
+   },
+   {
     "internalType": "externalEuint8",
     "name": "style",
     "type": "bytes32"
@@ -506,6 +511,11 @@
     "internalType": "uint64",
     "name": "deadline",
     "type": "uint64"
+   },
+   {
+    "internalType": "bool",
+    "name": "ranked",
+    "type": "bool"
    },
    {
     "internalType": "address",

@@ -3,7 +3,7 @@ import ladderAbi from "./BloodlockLadder.abi.json";
 import versusAbi from "./BloodlockVersus.abi.json";
 import moveLogAbi from "./BloodlockMoveLog.abi.json";
 import deployment from "./deployment.json";
-import { resolveClash, START_RAGE, MAX_RAGE } from "./rules";
+import { MAX_RAGE } from "./rules";
 import { bossHp } from "../data/fighters";
 import { getFhe, toHex } from "./fhe";
 import { SEPOLIA_CHAIN_ID, type Account } from "./wallet";
@@ -15,14 +15,14 @@ export interface CommitOutcome {
   /** 0 draw, 1 side 1 won, 2 side 0 won (contract convention) */
   outcome: number;
   damage: number;
-  /** only Practice knows these during the match; Ranked reveals them after the match */
+  /** sealed until the match ends (the results screen decrypts them from the public reveal) */
   oppMove?: number;
   oppBet?: number;
   txs?: string[];
 }
 
 export interface LadderStart {
-  /** resolves when the match exists on-chain (Ranked starts the fight before that) */
+  /** resolves when the match exists on-chain (the fight starts before that) */
   matchId: Promise<string>;
   floor: number;
   bossFighter: number;
@@ -49,61 +49,17 @@ export interface Backend {
   sealCommit(matchId: string, mySide: 0 | 1, attacker: 0 | 1, move: number, bet: number, stage: Stage): Promise<CommitOutcome>;
   /** result: 1 side 0 won, 2 side 1 won, 3 draw */
   reportRound(matchId: string, result: 1 | 2 | 3): Promise<void>;
-  /** post a batch of brawl moves (Ranked: on-chain, gasless, fire-and-forget) */
+  /** post a batch of brawl moves (on-chain, gasless, fire-and-forget) */
   logMoves(matchId: string, batch: Uint8Array): void;
-  /** Practice ladder bookkeeping when a match ends */
+  /** Practice ladder bookkeeping when a match ends (its floor is kept in this browser) */
   finishMatch(won: boolean): void;
   forfeit(matchId: string): Promise<void>;
   ladderFloor(): Promise<number>;
-  /** after a Ranked match: every sealed move decrypted from the public reveal */
+  /** after a match: every sealed move decrypted from the public reveal */
   revealHistory?(matchId: string): Promise<{ m1: number; b1: number; m2: number; b2: number; attacker: number; outcome: number; damage: number }[]>;
 }
 
-// ===================================================================== Practice (off-chain)
-export class PracticeBackend implements Backend {
-  kind = "practice" as const;
-  onTx?: (e: TxEvent) => void;
-  private floor = Number(localStorage.getItem("bloodlock.practice.floor") || 0);
-  private m = { rage: [START_RAGE, START_RAGE] as [number, number], style: [0, 0] as [number, number] };
-
-  async startLadder(_f: number, style: number): Promise<LadderStart> {
-    this.m = { rage: [START_RAGE, START_RAGE], style: [style, rand3()] };
-    return { matchId: Promise.resolve("practice"), floor: this.floor, bossFighter: this.floor % 4, bossHp: bossHp(this.floor) };
-  }
-  /** training: same rules, no ladder progress */
-  startTraining(style: number) {
-    this.m = { rage: [START_RAGE, START_RAGE], style: [style, rand3()] };
-  }
-  async createPvp(): Promise<string> {
-    throw new Error("PvP practice runs peer-to-peer");
-  }
-  async joinPvp() {}
-  async sealCommit(_id: string, mySide: 0 | 1, _attacker: 0 | 1, move: number, bet: number, stage: Stage): Promise<CommitOutcome> {
-    const m = this.m;
-    stage("Your rival is sealing…");
-    await sleep(700);
-    const ai = { move: rand3(), bet: Math.floor(Math.random() * 5) };
-    const me = { move, bet, style: m.style[mySide], rage: m.rage[mySide] };
-    const boss = { move: ai.move, bet: ai.bet, style: m.style[1 - mySide], rage: m.rage[1 - mySide] };
-    const r = mySide === 0 ? resolveClash(me, boss) : resolveClash(boss, me);
-    m.rage = [r.rage1, r.rage2];
-    return { outcome: r.outcome, damage: r.damage, oppMove: ai.move, oppBet: mySide === 0 ? r.bet2 : r.bet1 };
-  }
-  async reportRound() {}
-  logMoves() {}
-  finishMatch(won: boolean) {
-    this.floor = won ? (this.floor + 1) % 8 : 0;
-    localStorage.setItem("bloodlock.practice.floor", String(this.floor));
-  }
-  async forfeit() {
-    this.finishMatch(false);
-  }
-  async ladderFloor() {
-    return this.floor;
-  }
-}
-
-// ===================================================================== Ranked (Zama FHEVM on Sepolia)
+// ===================================================================== on-chain (Zama FHEVM on Sepolia): Practice + Ranked
 export interface Deployment {
   ladder: string;
   versus: string;
@@ -126,8 +82,17 @@ export const MOVELOG_ABI = moveLogAbi as any;
 
 let txSeq = 0;
 
-export class RankedBackend implements Backend {
-  kind = "ranked" as const;
+/**
+ * Every mode is on-chain. Ranked counts for the ladder run, W/L and the leaderboard; Practice (and the training
+ * room) plays the very same contracts — FHE-random boss, sealed Commits, KMS-verified results, move log, reveal —
+ * as unranked matches (`startPractice`, `createPvp(…, ranked = false)`).
+ */
+export class ChainBackend implements Backend {
+  /** set before each match from the menu's Practice / Ranked toggle */
+  ranked = true;
+  get kind(): "practice" | "ranked" {
+    return this.ranked ? "ranked" : "practice";
+  }
   address: string;
   ladder: Contract;
   versus: Contract;
@@ -140,6 +105,9 @@ export class RankedBackend implements Backend {
   /** the last Secret Commit's on-chain verification, sent in the background: the contract accepts the next
    *  seal / round report only once it has landed */
   private settling: Promise<unknown> = Promise.resolve();
+  /** a finished training room being closed on-chain in the background */
+  private closing: Promise<unknown> = Promise.resolve();
+  private practiceFloor = Number(localStorage.getItem("bloodlock.practice.floor") || 0);
 
   constructor(
     private acc: Account,
@@ -235,23 +203,102 @@ export class RankedBackend implements Backend {
   }
 
   async startLadder(fighter: number, style: number, stage: Stage): Promise<LadderStart> {
-    this.useLadder();
     const floor = await this.ladderFloor();
+    const { matchId } = await this.openLadder(fighter, floor, style, this.ranked, this.ranked ? "Enter ladder" : "Enter practice", stage);
+    return { matchId, floor, bossFighter: floor % 4, bossHp: bossHp(floor) };
+  }
+
+  /** the training room: an unranked floor-1 match on the Ladder contract, closed when you leave */
+  async startTraining(fighter: number, style: number, stage: Stage): Promise<{ matchId: Promise<string> }> {
+    return this.openLadder(fighter, 0, style, false, "Open training room", stage);
+  }
+
+  /**
+   * Encrypt the Hidden Style and open the match. The fight starts right away; the id arrives once it is mined
+   * (wrapped in an object: an async function would otherwise wait for the inner promise).
+   */
+  private async openLadder(fighter: number, floor: number, style: number, ranked: boolean, label: string, stage: Stage): Promise<{ matchId: Promise<string> }> {
+    this.useLadder();
     stage("Encrypting your Hidden Style…");
     const e = await this.enc([style]);
-    // the fight starts right away; the match id arrives when the transaction is mined
-    const matchId = this.sendRetry(this.ladder, "startLadder", [fighter, e.handles[0], e.proof], "Enter ladder").then((rc) =>
+    const call = ranked ? ["startLadder", [fighter, e.handles[0], e.proof]] : ["startPractice", [fighter, floor, e.handles[0], e.proof]];
+    const matchId = this.sendRetry(this.ladder, call[0] as string, call[1] as unknown[], label).then((rc) =>
       this.eventArg(rc, "MatchCreated", "matchId").toString(),
     );
     matchId.catch(() => undefined);
-    return { matchId, floor, bossFighter: floor % 4, bossHp: bossHp(floor) };
+    return { matchId };
+  }
+
+  /** close a finished training room on-chain without holding up the menu */
+  closeInBackground(matchId: Promise<string>) {
+    this.closing = matchId
+      .then((id) => this.forfeit(id))
+      .catch((e) => console.warn("close training", e));
+  }
+
+  /**
+   * Before a new match: close a leftover one. A leftover Practice / training match is closed silently; a Ranked
+   * one is only forfeited if `confirmRanked` agrees (it ends the run). Returns false if the player declined.
+   */
+  async clearStale(which: "ladder" | "versus", confirmRanked: (id: string) => boolean | Promise<boolean>, stage: Stage): Promise<boolean> {
+    await this.closing;
+    const id = await this.activeMatch(which);
+    if (id === "0") return true;
+    const c = which === "ladder" ? this.ladder : this.versus;
+    const m = await c.matches(id);
+    if (m.ranked && !(await confirmRanked(id))) return false;
+    stage(m.ranked ? "Forfeiting the old match…" : "Closing your last practice match…");
+    const prev = this.contract;
+    this.contract = c;
+    try {
+      if (Number(m.status) === 1) await this.sendRetry(c, "cancelPvp", [id], "Close lobby", stage);
+      else await this.forfeit(id);
+    } catch (e) {
+      // someone (the rival, a background close) may have finished it meanwhile — fine if it is gone
+      if ((await this.activeMatch(which)) !== "0") throw e;
+    } finally {
+      this.contract = prev;
+    }
+    return true;
+  }
+
+  /** an unfinished ladder / training match of this player, as the chain records it (for resuming after a reload) */
+  async openLadderMatch(): Promise<OpenMatch | null> {
+    const id = await this.activeMatch("ladder");
+    if (id === "0") return null;
+    const [m, a, b] = await Promise.all([this.ladder.matches(id), this.ladder.sides(id, 0), this.ladder.sides(id, 1)]);
+    const status = Number(m.status);
+    if (status !== 2 && status !== 3) return null;
+    return {
+      id,
+      ranked: Boolean(m.ranked),
+      floor: Number(m.floor),
+      round: Number(m.round),
+      wins: [Number(a.wins), Number(b.wins)],
+      commits: [Number(a.commits), Number(b.commits)],
+      fighter: Number(a.fighter),
+      bossFighter: Number(b.fighter),
+      bossHp: Number(b.hp),
+      resolving: status === 3,
+    };
+  }
+
+  /** a reload can interrupt a Secret Commit between its seal and its KMS-verified result: finish it */
+  async settlePending(matchId: string, stage: Stage) {
+    const c = this.contract;
+    const m = await c.matches(matchId);
+    if (Number(m.status) !== 3) return;
+    stage("Finishing the last Secret Commit (Zama KMS)…");
+    const fhe = await getFhe(this.acc.network);
+    const r: any = await retry(() => fhe.publicDecrypt([m.pendingOutcome, m.pendingDamage]), 8, 2500);
+    await this.sendRetry(c, "resolveClash", [matchId, Number(r.clearValues[m.pendingOutcome]), Number(r.clearValues[m.pendingDamage]), r.decryptionProof], "Verify result", stage);
   }
 
   async createPvp(fighter: number, style: number, stage: Stage) {
     this.useVersus();
     stage("Encrypting your Hidden Style…");
     const e = await this.enc([style]);
-    const rc = await this.sendRetry(this.versus, "createPvp", [fighter, e.handles[0], e.proof], "Open lobby", stage);
+    const rc = await this.sendRetry(this.versus, "createPvp", [fighter, this.ranked, e.handles[0], e.proof], this.ranked ? "Open lobby" : "Open practice lobby", stage);
     return this.eventArg(rc, "MatchCreated", "matchId").toString();
   }
 
@@ -320,7 +367,11 @@ export class RankedBackend implements Backend {
     void this.contract.getAddress().then((game) => this.fire(this.moveLog, "log", [game, matchId, toHex(batch)], "Move log"));
   }
 
-  finishMatch() {}
+  finishMatch(won: boolean) {
+    if (this.ranked || this.contract !== this.ladder) return; // Ranked progress lives on-chain
+    this.practiceFloor = won ? (this.practiceFloor + 1) % 8 : 0;
+    localStorage.setItem("bloodlock.practice.floor", String(this.practiceFloor));
+  }
 
   async forfeit(matchId: string) {
     await this.settling;
@@ -328,6 +379,7 @@ export class RankedBackend implements Backend {
   }
 
   async ladderFloor() {
+    if (!this.ranked) return this.practiceFloor;
     return Number(await this.ladder.ladderFloor(this.acc.address));
   }
 
@@ -369,6 +421,21 @@ export class RankedBackend implements Backend {
   }
 }
 
+export interface OpenMatch {
+  id: string;
+  ranked: boolean;
+  floor: number;
+  /** rounds completed */
+  round: number;
+  wins: [number, number];
+  commits: [number, number];
+  fighter: number;
+  bossFighter: number;
+  bossHp: number;
+  /** a Secret Commit is sealed and waiting for its KMS-verified result */
+  resolving: boolean;
+}
+
 export interface LeaderRow {
   address: string;
   bestFloor: number;
@@ -392,7 +459,6 @@ export async function leaderboard(ladder: Contract, versus: Contract, moveLog: C
 }
 
 export const MAX_RAGE_UI = MAX_RAGE;
-const rand3 = () => Math.floor(Math.random() * 3);
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** contract errors that a retry cannot fix */
 const FINAL_ERRORS = /AlreadySealed|AlreadyInMatch|NotYourMatch|NoCommitsLeft|BadArg|BadFighter|BadSignature|not sponsored|bad authorization/;
