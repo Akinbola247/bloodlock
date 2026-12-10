@@ -9,6 +9,9 @@ import deployment from "../src/chain/deployment.json" with { type: "json" };
 import accountAbi from "../src/chain/BloodlockAccount.abi.json" with { type: "json" };
 import ladderAbi from "../src/chain/BloodlockLadder.abi.json" with { type: "json" };
 import versusAbi from "../src/chain/BloodlockVersus.abi.json" with { type: "json" };
+import worldAbi from "../src/chain/BloodlockWorld.abi.json" with { type: "json" };
+import crewsAbi from "../src/chain/BloodlockCrews.abi.json" with { type: "json" };
+import auctionAbi from "../src/chain/BloodlockAuction.abi.json" with { type: "json" };
 
 const MAX_CALLS = 16;
 const MAX_GAS = 12_000_000n;
@@ -26,13 +29,30 @@ const HEAVY = new Map(
     ["function claimReward(bool,uint256)", 2_500_000n],
     ["function stake(uint256,bytes32,bytes)", 3_000_000n],
     ["function settle(uint256)", 3_500_000n],
+    // AFTER DARK (BloodlockWorld / Crews / Auction)
+    ["function openCache(uint8)", 2_000_000n],
+    ["function dig(bytes32,bytes32,bytes)", 1_200_000n],
+    ["function guess(bytes32,bytes32,bytes32,bytes32,bytes)", 1_400_000n],
+    ["function claimHunt(bool,bytes)", 1_500_000n],
+    ["function claimLock(bool,bytes)", 1_500_000n],
+    ["function askClaim(bool)", 400_000n],
+    ["function claimFight(uint256)", 400_000n],
+    ["function revealRelic(uint256)", 400_000n],
+    ["function createCrew(string)", 700_000n],
+    ["function payout(address,bytes32,bytes)", 1_800_000n],
+    ["function list(uint256,uint64)", 900_000n],
+    ["function bid(uint256,bytes32,bytes)", 1_800_000n],
+    ["function close(uint256)", 500_000n],
+    ["function finalize(uint256,uint8,bytes)", 7_000_000n],
   ].map(([sig, g]) => [new Interface([sig]).fragments[0].selector, g]),
 );
 /** every batch: the account's own signature check + call overhead */
 const MIN_GAS = 200_000n;
 const SEAL_GAS = 5_000_000n;
 // every custom error the game can raise, so a refused batch comes back with a readable reason
-const ERRORS = new Interface([...accountAbi, ...ladderAbi, ...versusAbi].filter((f) => f.type === "error"));
+const ERRORS = new Interface(
+  [...accountAbi, ...ladderAbi, ...versusAbi, ...worldAbi, ...crewsAbi, ...auctionAbi].filter((f, i, all) => f.type === "error" && all.findIndex((g) => g.type === "error" && g.name === f.name) === i),
+);
 
 export function createRelayer(env = process.env) {
   const CHAIN_ID = Number(env.CHAIN_ID || 11155111); // Sepolia; another id only for a local test chain
@@ -41,7 +61,7 @@ export function createRelayer(env = process.env) {
   const d = deployment[String(CHAIN_ID)] ?? {};
   const impl = getAddress(env.ACCOUNT_ADDRESS || d.account || "0x0000000000000000000000000000000000000000");
   const allowed = new Set(
-    [env.LADDER_ADDRESS || d.ladder, env.VERSUS_ADDRESS || d.versus, env.MOVELOG_ADDRESS || d.moveLog, d.token, d.vault, d.lobby].filter(Boolean).map((a) => getAddress(a)),
+    [env.LADDER_ADDRESS || d.ladder, env.VERSUS_ADDRESS || d.versus, env.MOVELOG_ADDRESS || d.moveLog, d.token, d.vault, d.lobby, d.world, d.crews, d.auction].filter(Boolean).map((a) => getAddress(a)),
   );
   const provider = new JsonRpcProvider(env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com", CHAIN_ID, { staticNetwork: true, cacheTimeout: -1 }); // no response cache: delegation state must be fresh
   const wallet = new Wallet(key, provider);

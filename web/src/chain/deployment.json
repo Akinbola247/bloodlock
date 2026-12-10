@@ -9,6 +9,12 @@
     "token": "0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3",
     "vault": "0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a",
     "lobby": "0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3",
-    "lobbyBlock": 12307890
+    "lobbyBlock": 12307890,
+    "worldRules": "0xB498a96F02f9Ec1df55E51b7470beBEd8977E1E4",
+    "worldSeal": "0xBc498059C932dFF0Fec2a6C6fFab7A1C3084dAc6",
+    "world": "0xd40FC9b558CB019595095aD300a569DF0DF8CEeD",
+    "crews": "0xd16AF9189eDd090AC393CDF42fF43623A15f4aB1",
+    "auction": "0x02647CE40F40bE5aFDEE26cD42BBD9145Ccb1704",
+    "worldBlock": 12309537
   }
 }
