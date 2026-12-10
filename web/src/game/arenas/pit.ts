@@ -3,7 +3,7 @@ import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Arena } from "./types";
 import { NOISE, noiseUniform } from "../render/glsl";
 import { mergeStatic } from "../render/merge";
-import { bannerTex, flagstoneFloor, radial, ridgeMatte, rng, rockSet, runeCircle } from "../render/textures";
+import { bannerTex, flagstoneFloor, ridgeMatte, rng, rockSet, runeCircle } from "../render/textures";
 
 /**
  * THE PIT — a ruined sanctum on a rock island in a lake of lava. A cracked flagstone dais with lava in the
@@ -655,7 +655,7 @@ export function createPit(renderer: THREE.WebGLRenderer, lowPower: boolean): Are
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uTime, uScale: { value: renderer.getPixelRatio() * 60 }, uSprite: { value: radial(64, [[0, "rgba(255,255,255,1)"], [0.3, "rgba(255,255,255,0.6)"], [1, "rgba(255,255,255,0)"]]) } },
+      uniforms: { uTime, uScale: { value: renderer.getPixelRatio() * 60 } },
       vertexShader: /* glsl */ `
         uniform float uTime, uScale;
         attribute vec4 aSeed; // speed, phase, size, height
@@ -675,9 +675,12 @@ export function createPit(renderer: THREE.WebGLRenderer, lowPower: boolean): Are
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D uSprite; varying float vHeat; varying float vNear;
+        varying float vHeat; varying float vNear;
         void main() {
-          float a = texture2D(uSprite, gl_PointCoord).r;
+          // analytic falloff (a sprite texture on a tiny point samples a coarse mip and draws a square)
+          float d = length(gl_PointCoord - .5) * 2.;
+          float f = max(0., 1. - d);
+          float a = f * f * .7 + smoothstep(.45, 0., d) * .3;
           vec3 c = mix(vec3(2.2, .35, .05), vec3(4., 2., .6), vHeat);
           gl_FragColor = vec4(c * a * vHeat * vNear, 1.);
         }`,

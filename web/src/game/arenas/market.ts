@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Arena } from "./types";
 import { NOISE, noiseUniform } from "../render/glsl";
 import { mergeStatic } from "../render/merge";
-import { radial, rng, rockSet } from "../render/textures";
+import { rng, rockSet } from "../render/textures";
 import { asphaltSet, corrugatedSet, danfoTex, facadeAtlas, neonTex, signTex, skylineMatte, streakTex, stripeTex, tarpTex } from "../render/market-tex";
 
 /**
@@ -582,7 +582,7 @@ export function createMarket(renderer: THREE.WebGLRenderer, lowPower: boolean): 
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uScale: { value: 600 }, uSprite: { value: track(radial(64, [[0, "rgba(255,255,255,1)"], [0.18, "rgba(255,255,255,0.45)"], [1, "rgba(255,255,255,0)"]])) }, uTime },
+      uniforms: { uScale: { value: 600 }, uTime },
       vertexShader: /* glsl */ `
         uniform float uScale, uTime; attribute vec3 aColor; attribute float aSize; varying vec3 vC;
         void main() {
@@ -591,7 +591,7 @@ export function createMarket(renderer: THREE.WebGLRenderer, lowPower: boolean): 
           gl_PointSize = min(aSize * uScale * .25 / -mv.z, 160.);
           gl_Position = projectionMatrix * mv;
         }`,
-      fragmentShader: `uniform sampler2D uSprite; varying vec3 vC; void main(){ float a = texture2D(uSprite, gl_PointCoord).r; gl_FragColor = vec4(vC * a, 1.); }`,
+      fragmentShader: `varying vec3 vC; void main(){ float d = length(gl_PointCoord - .5) * 2.; float f = max(0., 1. - d); float a = f * f * .55 + smoothstep(.32, 0., d) * .45; gl_FragColor = vec4(vC * a, 1.); }`,
     }),
   );
   {
