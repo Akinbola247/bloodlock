@@ -6,7 +6,7 @@ import "./style.css";
 import "./arcade.css";
 import * as THREE from "three";
 import { Contract, JsonRpcProvider, ZeroAddress } from "ethers";
-import { Stage } from "./game/stage";
+import { Stage, type ArenaId } from "./game/stage";
 import { Input } from "./game/input";
 import { Pad } from "./game/pad";
 import { Fx } from "./game/fx";
@@ -271,6 +271,7 @@ function toTitle(fromIntro: boolean) {
   $("#intro").classList.add("hidden");
   $("#menu").classList.add("hidden");
   stage.post.setView(stage.scene, stage.camera);
+  void stage.useArena("pit");
   if (fromIntro) stage.impact(0.6, 0.75, "#ffffff");
   showcase.logo = intro.logo;
   showcase.logoBounds = intro.bounds;
@@ -344,7 +345,7 @@ async function iosHomeScreenHint() {
 
 // ------------------------------------------------------------------ menu screens + history
 const history: string[] = [];
-const WIDE = new Set(["scr-ladder", "scr-versus", "scr-board", "scr-how", "scr-options"]);
+const WIDE = new Set(["scr-ladder", "scr-versus", "scr-board", "scr-how", "scr-options", "scr-duels"]);
 
 function enterMenu() {
   front = "menu";
@@ -383,6 +384,7 @@ function go(id: string, push = true) {
   $(".crumb").textContent = el.dataset.title ?? "";
   $("#menu").classList.toggle("wide", WIDE.has(id));
   $("#menu").classList.toggle("sel", id === "scr-select");
+  if (id !== "scr-result") void stage.useArena("pit"); // the results stay in the arena you fought in
   if (id === "scr-select") void showcase.show("select", [pick]);
   else if (id === "scr-result") void showcase.show("result", [pick], { anim: [lastResult?.result.won ? "taunt" : "idle"] });
   else void showcase.show("main", [pick]);
@@ -392,6 +394,7 @@ function go(id: string, push = true) {
     "scr-ladder": ".go",
     "scr-versus": ".hostbtn",
     "scr-board": ".back",
+    "scr-duels": ".duels .primary, .newduel",
     "scr-how": ".howtrain",
     "scr-options": ".opt",
     "scr-result": ".again",
@@ -416,8 +419,8 @@ function back() {
     room = null;
   }
   if (cur === "scr-select" || cur === "scr-versus") {
-    challengeTarget = null;
     pendingRoom = "";
+    leaveDuelMode();
   }
   if (cur === "scr-result") {
     history.length = 0;
@@ -547,10 +550,8 @@ async function connectWallet() {
  * cBLOOD is an ERC-7984 confidential token: the purse in the top bar stays SEALED until the player decrypts it with
  * their own key (Zama user decryption). Names, presence and challenges live in BloodlockLobby.
  */
-const SEEN_KEY = "bloodlock.challenges.seen";
 let inboxFrom = 0;
 let inboxBusy = false;
-let challengeTarget: { address: string; name: string } | null = null;
 const WAGERS = [0, 10, 25, 50, 100];
 let wager = clampInt(store.get("bloodlock.wager"), 0, 100);
 if (!WAGERS.includes(wager)) wager = 0;
@@ -563,6 +564,8 @@ function startEconomy() {
   renderPurse();
   void econ.ensureStarter();
   void syncName();
+  renderBell();
+  void pollInbox();
 }
 
 function renderPurse() {
@@ -608,22 +611,93 @@ setInterval(() => {
   if (econ && front === "menu" && !match && document.visibilityState === "visible") void econ.ping();
 }, 180_000);
 
-/** the challenge inbox: Challenged events addressed to me */
+// ------------------------------------------------------------------ challenges (on-chain, persistent)
+/**
+ * A challenge is a `Challenged` event in BloodlockLobby, carrying a room code. It waits in the rival's inbox
+ * (up to a day) until they open the game; accepting is an `Answered` event. Both players then "meet" in the
+ * room: whoever gets there first hosts the peer-to-peer link and the other joins, in either order.
+ */
+type DuelStatus = "pending" | "accepted" | "declined" | "expired" | "cancelled" | "done";
+interface Duel {
+  id: string;
+  me: string;
+  dir: "in" | "out";
+  peer: string;
+  name: string;
+  room: string;
+  ranked: boolean;
+  wager: boolean;
+  block: number;
+  at: number;
+  status: DuelStatus;
+  notified?: boolean;
+}
+const DUELS_KEY = "bloodlock.duels";
+const DUEL_TTL = 24 * 3600 * 1000;
+let duels: Duel[] = (() => {
+  try {
+    return JSON.parse(store.get(DUELS_KEY) || "[]");
+  } catch {
+    return [];
+  }
+})();
+let activeDuel: Duel | null = null;
+const myAddr = () => (account?.address || "").toLowerCase();
+const myDuels = () => duels.filter((d) => d.me === myAddr());
+
+function saveDuels() {
+  const now = Date.now();
+  for (const d of duels) if ((d.status === "pending" || d.status === "accepted") && now - d.at > DUEL_TTL) d.status = "expired";
+  duels = duels.slice(-60);
+  store.set(DUELS_KEY, JSON.stringify(duels));
+  renderBell();
+  if (history[history.length - 1] === "scr-duels" && front === "menu") renderDuels();
+}
+/** what needs the player: challenges to answer, and accepted challenges to fight */
+const needsMe = () => myDuels().filter((d) => (d.dir === "in" && d.status === "pending") || (d.dir === "out" && d.status === "accepted"));
+function renderBell() {
+  const n = needsMe().length;
+  const show = !!econ;
+  $(".bell").classList.toggle("hidden", !show);
+  $(".bell").classList.toggle("hot", n > 0);
+  $(".bc").textContent = String(n);
+  $(".bc").classList.toggle("hidden", n === 0);
+  $(".openduels").innerHTML = `${ICON.send} MY CHALLENGES${n ? ` <b class="cnt">${n}</b>` : ""}`;
+}
+
+/** the inbox: new challenges to me, and answers to mine (every 10 s outside a fight) */
 async function pollInbox() {
-  if (!econ || inboxBusy || match || modalOpen || (front !== "menu" && front !== "title")) return;
+  if (!econ || inboxBusy) return;
   inboxBusy = true;
   try {
+    const me = myAddr();
     const head = (await econ.blockNumber()) - 2; // a load-balanced RPC node may be a block or two behind
-    if (!inboxFrom) inboxFrom = head - 150; // ~30 min back
-    if (inboxFrom > head) return; // no new block yet
-    const list = await econ.inbox(inboxFrom, head);
-    inboxFrom = head + 1;
-    const seen: string[] = JSON.parse(store.get(SEEN_KEY) || "[]");
-    const fresh = list.filter((c) => !seen.includes(c.tx) && head - c.block < 150);
-    if (!fresh.length) return;
-    const c = fresh[fresh.length - 1];
-    store.set(SEEN_KEY, JSON.stringify([...seen, ...fresh.map((x) => x.tx)].slice(-50)));
-    await answerChallenge(c);
+    const FROM = `bloodlock.inbox.${me}`;
+    let from = inboxFrom || Number(store.get(FROM) || 0);
+    from = Math.max(from, head - 7200); // a day of blocks
+    if (from <= head) {
+      for (const c of await econ.inbox(from, head)) {
+        if (duels.some((d) => d.id === c.tx)) continue;
+        duels.push({ id: c.tx, me, dir: "in", peer: c.from, name: "", room: c.room, ranked: c.ranked, wager: c.wager, block: c.block, at: Date.now() - (head - c.block) * 12_000, status: "pending" });
+      }
+      inboxFrom = head + 1;
+      store.set(FROM, String(inboxFrom));
+    }
+    const waiting = myDuels().filter((d) => d.dir === "out" && d.status === "pending" && d.block);
+    if (waiting.length) {
+      const ans = await econ.answers(Math.min(...waiting.map((d) => d.block))).catch(() => []);
+      for (const d of waiting) {
+        const a = ans.filter((x) => x.to.toLowerCase() === d.peer.toLowerCase() && x.block >= d.block).pop();
+        if (a) d.status = a.accepted ? "accepted" : "declined";
+      }
+    }
+    const unnamed = myDuels().filter((d) => !d.name);
+    if (unnamed.length) {
+      const prof = await econ.profiles([...new Set(unnamed.map((d) => d.peer))]).catch(() => new Map());
+      for (const d of unnamed) d.name = prof.get(d.peer.toLowerCase())?.name || short(d.peer);
+    }
+    saveDuels();
+    if (!match && !modalOpen && (front === "menu" || front === "title")) await notifyDuels();
   } catch (e) {
     console.warn("inbox", e);
   } finally {
@@ -632,36 +706,188 @@ async function pollInbox() {
 }
 setInterval(() => void pollInbox(), 10_000);
 
-async function answerChallenge(c: Challenge) {
-  const prof = await econ!.profiles([c.from]).catch(() => new Map());
-  const who = prof.get(c.from.toLowerCase())?.name || short(c.from);
+/** one alert per new event: a challenge arrived, or a rival accepted / declined mine */
+async function notifyDuels() {
+  const d = myDuels().find((x) => !x.notified && ((x.dir === "in" && x.status === "pending") || (x.dir === "out" && (x.status === "accepted" || x.status === "declined"))));
+  if (!d) return;
+  d.notified = true;
+  saveDuels();
+  if (d.dir === "out" && d.status === "declined") return toast(`${d.name} declined your challenge`, 4000);
+  if (activeDuel?.id === d.id) return; // already waiting in that room
   fx.uiSlam();
-  const ok = await ask(
-    "YOU HAVE BEEN CHALLENGED",
-    `${who} challenges you to a ${c.ranked ? "Ranked" : "Practice"} duel${c.wager ? " with a sealed cBLOOD wager" : ""}. Room ${c.room}. The challenge is on-chain; so is your answer.`,
-    "ACCEPT",
-    "DECLINE",
-  );
-  void econ!.answer(c.from, ok);
-  if (!ok) return;
-  net = c.ranked ? "ranked" : "practice";
+  const what = `${d.ranked ? "Ranked" : "Practice"} duel${d.wager ? " with a sealed cBLOOD wager" : ""}`;
+  if (d.dir === "in") {
+    const ok = await ask("YOU HAVE BEEN CHALLENGED", `${d.name} challenges you to a ${what}. Accept now, or answer later from CHALLENGES.`, "ACCEPT", "LATER");
+    if (ok) acceptDuel(d);
+  } else {
+    const ok = await ask(`${d.name} ACCEPTED`, `Your ${what} is on. ${d.name} is heading to room ${d.room}. Enter it now?`, "FIGHT", "LATER");
+    if (ok) enterDuel(d);
+  }
+}
+
+function acceptDuel(d: Duel) {
+  void econ?.answer(d.peer, true);
+  d.status = "accepted";
+  d.notified = true;
+  saveDuels();
+  enterDuel(d);
+}
+function declineDuel(d: Duel) {
+  void econ?.answer(d.peer, false);
+  d.status = "declined";
+  saveDuels();
+  toast(`Declined ${d.name}'s challenge`);
+}
+
+/** pick a fighter, then meet the rival in the duel's room */
+function enterDuel(d: Duel) {
+  if (match) return;
+  net = d.ranked ? "ranked" : "practice";
   store.set("bloodlock.net", net);
   renderProfile();
-  pendingRoom = c.room;
+  if (d.wager && !wager) {
+    wager = 10;
+    store.set("bloodlock.wager", "10");
+  }
+  activeDuel = d;
   mode = "versus";
   if (front !== "menu") enterMenu();
   openSelect();
-  toast(`Pick your fighter to face ${who}`, 3600);
+  toast(`Pick your fighter for the duel with ${d.name}`, 3600);
 }
 
-/** from the leaderboard: pick a fighter, then a room opens and the challenge goes on-chain */
-function challengePlayer(address: string, name: string) {
-  if (!econ) return toast("Your fighter account is still being set up");
-  challengeTarget = { address, name };
-  mode = "versus";
-  openSelect();
-  toast(`Pick your fighter to challenge ${name}`, 3600);
+/** the Versus screen in duel mode: one card, the rendezvous runs by itself */
+async function openDuelRoom(d: Duel) {
+  const v = $("#scr-versus");
+  v.classList.add("duel");
+  v.classList.toggle("nowager", !d.wager);
+  $(".duelcard").classList.remove("hidden");
+  $(".dme", v).textContent = fighterName();
+  $(".dthem", v).textContent = d.name;
+  $(".dmeta", v).innerHTML = `<span>ROOM <b>${d.room}</b></span><span>${d.ranked ? "RANKED" : "PRACTICE"}</span><span>${d.wager ? `${ICON.coin} SEALED WAGER` : "NO WAGER"}</span>`;
+  const set = (t: string, ok = false) => {
+    $(".dwt", v).textContent = t;
+    $(".duelcard .roomwait").classList.toggle("ok", ok);
+  };
+  room?.close();
+  const r = (room = new Room());
+  const waitMsg =
+    d.dir === "out" && d.status === "pending"
+      ? `Room ${d.room} is open. Waiting for ${d.name} to accept your challenge: they get it the next time they open BLOODLOCK.`
+      : `Room ${d.room} is open. Waiting for ${d.name} to enter it…`;
+  set("Opening the room…");
+  try {
+    await r.meet(d.room, () => room !== r, (waiting) => set(waiting ? waitMsg : `${d.name} is in the room: joining…`));
+  } catch {
+    return;
+  }
+  if (room !== r) return;
+  set(`${d.name} connected`, true);
+  fx.uiSlam();
+  await versusHandshake(r);
 }
+function leaveDuelMode() {
+  activeDuel = null;
+  $("#scr-versus").classList.remove("duel", "nowager");
+  $(".duelcard").classList.add("hidden");
+}
+
+/** from the leaderboard: the challenge goes on-chain straight away (no room code to pass around) */
+async function challengePlayer(address: string, name: string, btn?: HTMLButtonElement) {
+  if (!econ) return toast("Your fighter account is still being set up");
+  const open = myDuels().find((d) => d.dir === "out" && d.peer.toLowerCase() === address.toLowerCase() && (d.status === "pending" || d.status === "accepted"));
+  if (open) {
+    const go = await ask("ALREADY CHALLENGED", `You challenged ${name} ${ago(open.at)}. Enter that room now?`, "ENTER ROOM", "BACK");
+    if (go) enterDuel(open);
+    return;
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `${ICON.relay} SENDING…`;
+  }
+  const d: Duel = { id: `out-${Date.now()}`, me: myAddr(), dir: "out", peer: address, name, room: Room.newCode(), ranked: net === "ranked", wager: wager > 0, block: 0, at: Date.now(), status: "pending" };
+  try {
+    d.block = await econ.blockNumber();
+    await econ.challenge(address, d.room, d.ranked, d.wager);
+  } catch (e: any) {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `${ICON.swords} CHALLENGE`;
+    }
+    return toast(`Could not send the challenge: ${e?.shortMessage || e?.message || e}`, 4200);
+  }
+  duels.push(d);
+  saveDuels();
+  if (btn) btn.innerHTML = `${ICON.check} SENT`;
+  fx.uiSlam();
+  const go = await ask(
+    "CHALLENGE SENT",
+    `${name} has been challenged on-chain (${d.ranked ? "Ranked" : "Practice"}${d.wager ? ", sealed wager" : ""}). Your room ${d.room} is ready. Wait in it now, or carry on: you will be alerted when ${name} accepts.`,
+    "WAIT IN ROOM",
+    "LATER",
+  );
+  if (go) enterDuel(d);
+}
+
+const ago = (t: number) => {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+};
+
+const DUEL_STATUS: Record<DuelStatus, string> = { pending: "WAITING", accepted: "ACCEPTED", declined: "DECLINED", expired: "EXPIRED", cancelled: "CANCELLED", done: "FOUGHT" };
+function renderDuels() {
+  const list = myDuels().sort((a, b) => b.at - a.at);
+  const row = (d: Duel) => {
+    const live = d.status === "pending" || d.status === "accepted";
+    const acts =
+      d.dir === "in"
+        ? d.status === "pending"
+          ? `<button class="primary" data-da="accept" data-id="${d.id}">${ICON.check} ACCEPT</button><button data-da="decline" data-id="${d.id}">${ICON.cross} DECLINE</button>`
+          : d.status === "accepted"
+            ? `<button class="primary" data-da="enter" data-id="${d.id}">${ICON.swords} ENTER ROOM</button>`
+            : `<button data-da="remove" data-id="${d.id}">REMOVE</button>`
+        : live
+          ? `<button class="${d.status === "accepted" ? "primary" : ""}" data-da="enter" data-id="${d.id}">${ICON.swords} ${d.status === "accepted" ? "FIGHT" : "WAIT IN ROOM"}</button><button data-da="cancel" data-id="${d.id}">CANCEL</button>`
+          : `<button data-da="remove" data-id="${d.id}">REMOVE</button>`;
+    const state = d.dir === "out" && d.status === "pending" ? "WAITING FOR ANSWER" : d.dir === "in" && d.status === "pending" ? "NEEDS YOUR ANSWER" : DUEL_STATUS[d.status];
+    return `<div class="drow s-${d.status}${live ? " live" : ""}"><div class="dwho"><b>${d.name || short(d.peer)}</b><small>${d.ranked ? "RANKED" : "PRACTICE"} · ${d.wager ? "SEALED WAGER" : "NO WAGER"} · ROOM ${d.room} · ${ago(d.at)}</small></div><span class="dst">${state}</span><div class="dact">${acts}</div></div>`;
+  };
+  const sect = (title: string, icon: string, rows: Duel[], empty: string) =>
+    `<div class="dsec"><h3>${icon} ${title} <em>${rows.length}</em></h3>${rows.length ? rows.map(row).join("") : `<p class="dempty">${empty}</p>`}</div>`;
+  $(".duels").innerHTML =
+    sect("INCOMING", ICON.down, list.filter((d) => d.dir === "in"), "No challenges yet. When someone challenges you, it lands here, even while you are away.") +
+    sect("SENT", ICON.send, list.filter((d) => d.dir === "out"), "You have not challenged anyone. Pick a fighter from the leaderboard: the challenge goes on-chain at once.");
+  $$<HTMLButtonElement>(".duels [data-da]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const d = duels.find((x) => x.id === b.dataset.id);
+      if (!d) return;
+      const a = b.dataset.da;
+      if (a === "accept") acceptDuel(d);
+      else if (a === "decline") declineDuel(d);
+      else if (a === "enter") enterDuel(d);
+      else if (a === "cancel") {
+        d.status = "cancelled";
+        saveDuels();
+      } else if (a === "remove") {
+        duels = duels.filter((x) => x !== d);
+        saveDuels();
+      }
+    }),
+  );
+}
+function openDuels() {
+  if (!econ) return toast("Your fighter account is still being set up");
+  if (front !== "menu") enterMenu();
+  renderDuels();
+  go("scr-duels");
+  void pollInbox();
+}
+$(".bell").addEventListener("click", openDuels);
+$(".openduels").addEventListener("click", openDuels);
+$(".newduel").addEventListener("click", () => {
+  boardForChallenge = true;
+  void renderBoard();
+});
 
 function renderWager() {
   const el = $(".wageropt");
@@ -677,7 +903,10 @@ const cycleWager = (dir: number) => {
   fx.uiMove();
 };
 $(".wageropt").addEventListener("cycle", (e) => cycleWager((e as CustomEvent).detail));
-$(".wageropt").addEventListener("click", () => cycleWager(1));
+$(".wageropt").addEventListener("click", (e) => {
+  const arr = (e.target as HTMLElement).closest(".arr");
+  cycleWager(arr && arr === $(".wageropt").querySelector(".arr") ? -1 : 1);
+});
 renderWager();
 $(".findrival").addEventListener("click", () => {
   boardForChallenge = true;
@@ -890,8 +1119,10 @@ $(".go", $(".stylestep")).addEventListener("click", async () => {
     $(".vsstatus").innerHTML = "";
     resetRoomCard();
     renderWager();
+    const d = activeDuel;
+    if (!d) leaveDuelMode();
     go("scr-versus");
-    if (challengeTarget) $(".hostbtn").click();
+    if (d) void openDuelRoom(d);
     else if (pendingRoom) {
       $<HTMLInputElement>(".code").value = pendingRoom;
       pendingRoom = "";
@@ -961,25 +1192,6 @@ $(".code").addEventListener("input", (e) => {
   const i = e.target as HTMLInputElement;
   i.value = i.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 });
-/** send the on-chain challenge, then watch for the answer while the room waits */
-async function watchAnswer(t: { address: string; name: string }, code: string, r: Room) {
-  try {
-    const from = await econ!.blockNumber();
-    await econ!.challenge(t.address, code, net === "ranked", wager > 0);
-    if (room !== r) return;
-    $(".rwt").textContent = `challenge sent to ${t.name}: waiting for an answer…`;
-    for (let k = 0; k < 60 && room === r && !r.connected; k++) {
-      await sleep(8000);
-      const a = (await econ!.answers(from).catch(() => [])).find((x) => x.to.toLowerCase() === t.address.toLowerCase());
-      if (a && room === r && !r.connected) {
-        $(".rwt").textContent = a.accepted ? `${t.name} accepted: joining…` : `${t.name} declined. The room stays open for anyone with the code.`;
-        if (!a.accepted) return;
-      }
-    }
-  } catch (e: any) {
-    if (room === r) $(".rwt").textContent = `could not send the challenge: ${e?.shortMessage || e?.message || e}`;
-  }
-}
 const inviteUrl = (code: string) => `${location.origin}${location.pathname}?room=${code}`;
 function resetRoomCard() {
   $(".roomcard").classList.add("hidden");
@@ -1000,12 +1212,6 @@ $(".hostbtn").addEventListener("click", async () => {
     $(".roomcard").classList.remove("hidden");
     nav.focus($(".copycode"), false);
     fx.uiSlam();
-    if (challengeTarget && econ) {
-      const t = challengeTarget;
-      challengeTarget = null;
-      $(".rwt").textContent = `sending your challenge to ${t.name} on-chain…`;
-      void watchAnswer(t, code, room);
-    }
     await room.waitForGuest();
     $(".roomwait").classList.add("ok");
     $(".rwt").textContent = "rival connected";
@@ -1100,6 +1306,17 @@ async function versusHandshake(r: Room) {
   });
 }
 
+// ------------------------------------------------------------------ arenas
+/** Ladder floors alternate sets; a duel picks one from its room code (both browsers agree); training is the Pit. */
+const MARKET_FLOORS = new Set([1, 4, 6]);
+function arenaFor(setup: { mode: string; floor?: number; room?: Room }): ArenaId {
+  const forced = new URLSearchParams(location.search).get("arena");
+  if (forced === "pit" || forced === "market") return forced;
+  if (setup.mode === "ladder") return MARKET_FLOORS.has(setup.floor ?? 0) ? "market" : "pit";
+  if (setup.mode === "pvp" && setup.room?.code) return [...setup.room.code].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 2 ? "market" : "pit";
+  return "pit";
+}
+
 // ------------------------------------------------------------------ VS screen
 async function vsScreen(defs: [FighterDef, FighterDef], tags: [string, string], foot: string) {
   const el = $("#vs");
@@ -1145,6 +1362,7 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   $("#menu").classList.add("hidden");
   $("#title").classList.add("hidden");
   const be: Backend = setup.backend;
+  const arenaReady = stage.useArena(arenaFor(setup));
   const m = new Match(setup, stage, input, fx, hud);
   match = m;
   matchSetup = setup;
@@ -1160,8 +1378,8 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   try {
     if (setup.mode === "training") {
       loading("Opening the training room…");
-      await m.load();
-    } else await Promise.all([vsScreen(setup.defs, setup.tags, foot), m.load()]);
+      await Promise.all([m.load(), arenaReady]);
+    } else await Promise.all([vsScreen(setup.defs, setup.tags, foot), m.load(), arenaReady]);
   } catch (e) {
     loading(null);
     hideVs();
@@ -1194,6 +1412,11 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
     enterMenu();
     toast(result.note === "Training complete" ? "Training complete — you're ready for the ladder" : "Training closed", 3200);
     return;
+  }
+  if (activeDuel) {
+    activeDuel.status = "done";
+    saveDuels();
+    leaveDuelMode();
   }
   lastResult = { result, setup };
   await renderResult();
@@ -1517,24 +1740,34 @@ async function renderResult() {
     sub = result.won
       ? setup.floor >= 7
         ? practice
-          ? "THE LOCK IS BROKEN — in Practice. Switch to Ranked to put a run on the leaderboard."
-          : "THE LOCK IS BROKEN. Ladder cleared — your run is on the leaderboard."
+          ? "The Lock is broken, in Practice. Switch to Ranked to put a run on the leaderboard."
+          : "The Lock is broken. Ladder cleared: your run is on the leaderboard."
         : `${FLOORS[setup.floor]} cleared. The next floor is waiting.`
       : practice
-        ? `Your practice run ends on ${FLOORS[setup.floor]}. Back to Floor 1 — your Ranked run is untouched.`
-        : `Your run ends on ${FLOORS[setup.floor]}. Permadeath — start again from Floor 1.`;
+        ? `Your practice run ends on ${FLOORS[setup.floor]}. Your Ranked run is untouched.`
+        : `Your run ends on ${FLOORS[setup.floor]}. Permadeath: start again from Floor 1.`;
   } else sub = result.note ?? (result.won ? "Your rival's seal broke first." : "Outsealed. Run it back.");
-  if (practice) sub += ` <span style="opacity:.7">· PRACTICE: played on-chain, unranked</span>`;
   const me = setup.mySide as 0 | 1;
-  $(".resultsub").innerHTML =
-    `<div class="resultrounds"><span class="${result.won ? "w" : "l"}">ROUNDS ${result.wins[me]} – ${result.wins[1 - me]}</span><span>SECRET COMMITS ${result.commits.length}</span>${
-      result.txs.length || (chain?.hashes.length ?? 0) ? `<span>${ICON.chain} ${setup.backend.hashes?.length ?? result.txs.length} TX</span>` : ""
-    }</div><div style="margin-top:10px">${sub}</div>`;
-  $(".again").textContent = setup.mode === "ladder" ? (result.won ? "NEXT FLOOR" : "NEW RUN") : "NEW DUEL";
+  t.className = `resulttitle ${result.draw ? "draw" : result.won ? "win" : "lose"}`;
+  $("#scr-result").className = `screen ${result.draw ? "draw" : result.won ? "win" : "lose"}`;
+  $(".rkick").textContent = `${setup.mode === "ladder" ? `FLOOR ${setup.floor + 1} · ${(FLOORS[setup.floor] || "").split("—").pop()!.trim().toUpperCase()}` : "VERSUS"} · ${practice ? "PRACTICE" : "RANKED"}`;
+  const names = setup.tags as [string, string] | undefined;
+  $(".rscore").innerHTML = `<div class="rs me"><b>${result.wins[me]}</b><span>${setup.defs[me].name}<small>${names?.[me] ?? "YOU"}</small></span></div><em>VS</em><div class="rs them"><b>${result.wins[1 - me]}</b><span>${setup.defs[1 - me].name}<small>${names?.[1 - me] ?? "RIVAL"}</small></span></div>`;
+  $(".resultsub").textContent = sub;
   const hashes: string[] = setup.backend.hashes?.length ? setup.backend.hashes : result.txs;
+  $(".rstats").innerHTML = [
+    [ICON.lock, String(result.commits.length), "SECRET COMMITS"],
+    [ICON.chain, String(hashes.length), "ON-CHAIN TX"],
+    [ICON.gas, "0", "GAS YOU PAID"],
+    [ICON.shield, practice ? "NO" : "YES", "COUNTS FOR RANK"],
+  ]
+    .map(([i, v, l]) => `<div>${i}<b>${v}</b><small>${l}</small></div>`)
+    .join("");
+  $(".rpay").innerHTML = "";
+  $(".again").textContent = setup.mode === "ladder" ? (result.won ? "NEXT FLOOR" : "NEW RUN") : "NEW DUEL";
   $(".txs").innerHTML = hashes.length
-    ? `On-chain proof (${hashes.length} tx${account?.kind === "gasless" ? ", all gas sponsored" : ""}): ${hashes
-        .slice(-6)
+    ? `${ICON.chain} Proof on Sepolia: ${hashes
+        .slice(-5)
         .map((h) => `<a target="_blank" href="${explorer(h)}">${h.slice(0, 10)}…</a>`)
         .join(" · ")}`
     : "";
@@ -1545,21 +1778,22 @@ async function renderResult() {
     who: c.attacker === me ? "YOU" : "RIVAL",
     round: c.round,
     me: `${moveName(c.myMove)} ×${c.myBet}`,
-    opp: c.oppMove !== undefined ? `${moveName(c.oppMove)} ×${c.oppBet}` : ICON.lock + " sealed",
+    opp: c.oppMove !== undefined ? `${moveName(c.oppMove)} ×${c.oppBet}` : `${ICON.lock} sealed`,
     c,
   }));
   const table = (rs: typeof rows) =>
-    `<table><tr><th>#</th><th>RD</th><th>COMMITTED BY</th><th>YOU</th><th>OPPONENT</th><th>RESULT</th></tr>${rs
+    `<div class="rvh">THE REVEAL <small>every sealed move, decrypted after the match</small></div>${rs
       .map((r) => {
         const myWin = r.c.outcome === (me === 0 ? 2 : 1);
-        const res = r.c.outcome === 0 ? "deflected" : myWin ? `+${r.c.damage}` : `-${r.c.damage}`;
-        return `<tr><td>${r.i + 1}</td><td>${r.round}</td><td>${r.who}</td><td>${r.me}</td><td>${r.opp}</td><td>${res}</td></tr>`;
+        const cls = r.c.outcome === 0 ? "d" : myWin ? "w" : "l";
+        const res = r.c.outcome === 0 ? "DEFLECTED" : myWin ? `+${r.c.damage} HP` : `-${r.c.damage} HP`;
+        return `<div class="rvrow ${cls}"><span class="n">#${r.i + 1}<small>RD ${r.round} · ${r.who === "YOU" ? "YOUR COMMIT" : "RIVAL COMMIT"}</small></span><span class="m">${r.me}</span><em>vs</em><span class="m">${r.opp}</span><b>${res}</b></div>`;
       })
-      .join("")}</table>`;
-  $(".revealtable").innerHTML = rows.length ? table(rows) : `<div class="txs">No Secret Commits this match.</div>`;
+      .join("")}`;
+  $(".revealtable").innerHTML = rows.length ? table(rows) : "";
   void payouts(result, setup);
   if (setup.backend.revealHistory && result.matchId && rows.length) {
-    $(".revealtable").insertAdjacentHTML("beforeend", `<div class="txs reveal-wait">Settling the match on-chain, then decrypting every sealed move from the public reveal…</div>`);
+    $(".revealtable").insertAdjacentHTML("beforeend", `<div class="rvnote">${ICON.relay} Settling the match on-chain, then decrypting every sealed move…</div>`);
     try {
       await result.settled;
       if (lastResult?.result !== result) return;
@@ -1570,7 +1804,7 @@ async function renderResult() {
         const ob = me === 0 ? h.b2 : h.b1;
         rows[i].opp = `${moveName(opp)} ×${ob}`;
       });
-      $(".revealtable").innerHTML = table(rows) + `<div class="txs">${ICON.check} Every Secret Commit above was decrypted from the chain after the match — anyone can re-check it.</div>`;
+      $(".revealtable").innerHTML = table(rows) + `<div class="rvnote ok">${ICON.check} Decrypted from the chain: anyone can re-check every move.</div>`;
     } catch (e) {
       console.warn(e);
     }
@@ -1586,7 +1820,7 @@ async function payouts(result: MatchResult, setup: any) {
     if (!el) {
       el = document.createElement("div");
       el.className = `payout ${cls}`;
-      $(".resultsub").appendChild(el);
+      $(".rpay").appendChild(el);
     }
     el.innerHTML = html;
   };
@@ -1683,11 +1917,15 @@ async function renderBoard() {
     const now = Date.now() / 1000;
     const me = account?.address.toLowerCase();
     const named = (a: string) => !!prof.get(a.toLowerCase())?.name || a.toLowerCase() === me;
+    // our own automated test fighters (browser tests on Sepolia) are not players: keep them off the board
+    const TEST = /^(ALPHA|BRAVO|PURSE|T3ST)_\w*$|^(AIRTEST|ALLCHAIN|MOBILE|NAVWALK|RESUME|RINGTEST|SEALTEST)$/;
+    const showTest = store.get("bloodlock.showtest") === "1"; // test hook: QA runs see their own test fighters
+    const real = rows.filter((r) => showTest || r.address.toLowerCase() === me || !TEST.test(prof.get(r.address.toLowerCase())?.name || ""));
     const list = challenging
-      ? [...rows].sort((x, y) => (prof.get(y.address.toLowerCase())?.seen ?? 0) - (prof.get(x.address.toLowerCase())?.seen ?? 0))
-      : rows.filter((r) => r.bestFloor || r.clears || r.wins || r.losses || named(r.address));
+      ? [...real].sort((x, y) => (prof.get(y.address.toLowerCase())?.seen ?? 0) - (prof.get(x.address.toLowerCase())?.seen ?? 0))
+      : real.filter((r) => r.bestFloor || r.clears || r.wins || r.losses || named(r.address));
     b.innerHTML = list.length
-      ? `${challenging ? `<div class="bhint">${ICON.swords} Pick a fighter. Your challenge is sent on-chain; a green dot means they were around in the last 10 minutes.</div>` : ""}<table><tr><th>#</th><th>FIGHTER</th><th>LADDER</th><th>CLEARS</th><th>PVP</th><th></th></tr>${list
+      ? `${challenging ? `<div class="bhint">${ICON.swords} Tap CHALLENGE: it is sent on-chain at once and waits in their inbox for a day. A green dot means they are online now.</div>` : ""}<table><tr><th>#</th><th>FIGHTER</th><th>LADDER</th><th>CLEARS</th><th>PVP</th><th></th></tr>${list
           .map((r, i) => {
             const a = r.address.toLowerCase();
             const p = prof.get(a);
@@ -1698,7 +1936,7 @@ async function renderBoard() {
           })
           .join("")}</table>`
       : `<div style="padding:16px">No fighters yet. Be the first.</div>`;
-    b.querySelectorAll<HTMLButtonElement>(".chal").forEach((btn) => btn.addEventListener("click", () => challengePlayer(btn.dataset.addr!, btn.dataset.name!)));
+    b.querySelectorAll<HTMLButtonElement>(".chal").forEach((btn) => btn.addEventListener("click", () => void challengePlayer(btn.dataset.addr!, btn.dataset.name!, btn)));
   } catch (e: any) {
     b.innerHTML = `<div style="padding:16px">${ICON.warn} ${e?.message || e}</div>`;
   }
@@ -1716,7 +1954,7 @@ function optValue(k: keyof typeof OPT) {
   return k === "gfx" ? opts.gfx : k === "sound" ? String(opts.volume) : k === "touch" ? opts.touch : opts.shake ? "1" : "0";
 }
 function renderOptions() {
-  $$<HTMLElement>(".opt").forEach((el) => {
+  $$<HTMLElement>(".opt[data-opt]").forEach((el) => {
     const k = el.dataset.opt as keyof typeof OPT;
     const v = optValue(k);
     $("b", el).textContent = OPT[k].label(v);
@@ -1747,7 +1985,7 @@ function cycleOpt(k: keyof typeof OPT, dir: number) {
   }
   renderOptions();
 }
-$$<HTMLElement>(".opt").forEach((el) => {
+$$<HTMLElement>(".opt[data-opt]").forEach((el) => {
   const k = el.dataset.opt as keyof typeof OPT;
   el.addEventListener("cycle", (e) => cycleOpt(k, (e as CustomEvent).detail));
   el.addEventListener("click", (e) => {
@@ -1804,5 +2042,6 @@ renderProfile();
   account: () => account?.address,
   hud,
   fx,
+  stage,
 };
 void boot();

@@ -180,7 +180,7 @@
       <div class="topbar">
         <div class="minilogo">BLOOD<span>LOCK</span></div>
         <div class="crumb"></div>
-        <div class="profile"><button class="purse hidden" data-nav title="Your cBLOOD balance is encrypted on-chain. Only your key can decrypt it."><i data-icon="lock"></i><b class="pv">SEALED</b><small>cBLOOD</small></button><span class="pnet"></span><b class="pname"></b></div>
+        <div class="profile"><button class="bell hidden" data-nav title="Challenges: incoming and sent"><i data-icon="swords"></i><span>CHALLENGES</span><b class="bc hidden">0</b></button><button class="purse hidden" data-nav title="Your cBLOOD balance is encrypted on-chain. Only your key can decrypt it."><i data-icon="lock"></i><b class="pv">SEALED</b><small>cBLOOD</small></button><span class="pnet"></span><b class="pname"></b></div>
       </div>
 
       <!-- main menu -->
@@ -255,9 +255,21 @@
         <div class="wagerrow">
           <div class="opt wageropt" data-nav data-cycle><span>SEALED WAGER</span><i class="arr" data-icon="left"></i><b></b><i class="arr" data-icon="right"></i><small></small></div>
           <button class="findrival"><i data-icon="swords"></i> CHALLENGE A FIGHTER</button>
+          <button class="openduels"><i data-icon="send"></i> MY CHALLENGES</button>
+        </div>
+        <div class="duelcard hidden">
+          <small class="dk">CHALLENGE DUEL</small>
+          <div class="dvs"><b class="dme"></b><em>VS</em><b class="dthem"></b></div>
+          <div class="dmeta"></div>
+          <div class="roomwait"><span class="dot"></span><span class="dwt"></span></div>
         </div>
         <div class="vsstatus"></div>
         <div class="row"><button class="back">BACK</button></div>
+      </section>
+
+      <section class="screen hidden" id="scr-duels" data-title="CHALLENGES">
+        <div class="duels" data-nav data-scroll tabindex="-1"></div>
+        <div class="row"><button class="back">BACK</button><button class="newduel primary"><i data-icon="swords"></i> NEW CHALLENGE</button></div>
       </section>
 
       <section class="screen hidden" id="scr-board" data-title="LEADERBOARD">
@@ -267,19 +279,46 @@
 
       <section class="screen hidden" id="scr-how" data-title="HOW TO PLAY">
         <div class="how" data-nav data-scroll tabindex="-1">
-          <p><b>Brawl.</b> Real-time, best of 3 rounds, 2 minutes each. Punches, kicks and powers take <i>Health</i>. Blocking soaks hits but drains your <i>Guard</i> (thin cyan bar); an empty Guard gets crushed.</p>
-          <div class="ctrls">
-            <div><em>KEYBOARD</em><span><kbd>A</kbd><kbd>D</kbd> move · <kbd>W</kbd> jump · <kbd>W</kbd>+toward front flip · <kbd>W</kbd>+away back flip · <kbd>S</kbd> block · <kbd>J</kbd> jab · <kbd>K</kbd> cross · <kbd>L</kbd> kick · <kbd>S</kbd>+<kbd>L</kbd> sweep · <kbd>U</kbd> uppercut · <kbd>I</kbd><kbd>O</kbd> powers · <kbd>SPACE</kbd> Secret Commit · <kbd>ESC</kbd> pause</span></div>
-            <div><em>CONTROLLER</em><span>stick / D-pad move · up jump (diagonal: flip) · down or LT block · down + <kbd>A</kbd> sweep · <kbd>X</kbd> jab · <kbd>Y</kbd> cross · <kbd>A</kbd> kick · <kbd>B</kbd> uppercut · <kbd>LB</kbd><kbd>RB</kbd> powers · <kbd>RT</kbd> Secret Commit · <kbd>START</kbd> pause</span></div>
-            <div><em>TOUCH</em><span>left thumb-stick moves (flick up to jump, up-and-sideways to flip, pull down to block; down + KICK sweeps) · right buttons attack · padlock button: Secret Commit · hold landscape</span></div>
+          <div class="hloop">
+            <div class="hstep"><em>1</em><i data-icon="swords"></i><b>FIGHT</b><span>Best of 3 rounds. Hits fill your meter.</span></div>
+            <i class="harr" data-icon="right"></i>
+            <div class="hstep red"><em>2</em><i data-icon="lock"></i><b>SEAL</b><span>Full meter: pick a secret style + bet. It is encrypted.</span></div>
+            <i class="harr" data-icon="right"></i>
+            <div class="hstep"><em>3</em><i data-icon="eye"></i><b>REVEAL</b><span>Only who won is decrypted. The winner lands a big hit.</span></div>
           </div>
-          <p><b>Move list (every fighter).</b> Jab, cross, roundhouse kick, rising uppercut, low sweep, block, jump, front flip, back flip, flying kick (any strike in the air), two signature powers, and the three Secret Commit executions: STRIKE, GRAB, EVADE. Ground strikes pass under a jump and the sweep whiffs on one; the uppercut is the anti-air. Fireballs can be jumped; lightning and tornadoes cannot.</p>
-          <p><b>Secret Commit.</b> Landing hits fills your meter. Full meter + <kbd>SPACE</kbd>: time stops and you seal a hidden style — <b>STRIKE</b>, <b>GRAB</b> or <b>EVADE</b> — plus a Rage bet (0–4). Your rival gets a few seconds to seal a counter.
-            STRIKE beats GRAB · GRAB beats EVADE · EVADE beats STRIKE. The winner deals <b>10 + 8 × bet</b>, +50% with their sealed Hidden Style. Read it right as the defender and the hit reverses onto the attacker. Each fighter has <b>3 per match</b>.</p>
-          <p><b>Why Zama.</b> In every match, styles, bets, Rage and your Hidden Style are encrypted with FHE and resolved inside the contract. Only the outcome is decrypted (with a KMS proof the contract checks). When the match ends, every sealed move becomes public so anyone can re-check it. Ladder bosses choose with on-chain encrypted randomness — not even we know them.</p>
-          <p><b>On-chain, gasless.</b> Your fighter account lives in this browser and is upgraded to a smart account with EIP-7702. Every ~3 s your moves are batched into a hash-chained transaction; the BLOODLOCK relayer pays all gas. Training, Practice and Ranked all play on Sepolia; Practice and training are unranked (no ladder progress, no leaderboard), Ranked counts.</p>
-          <p><b>Ladder.</b> 8 floors, each a best-of-3 against a tougher boss. Lose once and the run is over.</p>
-          <p><b>cBLOOD.</b> A confidential token (ERC-7984): every balance and transfer amount is encrypted, and only you can decrypt your purse (tap it). New fighters get 100. A Ranked win pays a base reward plus a bonus drawn with on-chain encrypted randomness. In Versus you can seal a wager: neither player ever learns the other's stake, and the winner takes twice the smaller one.</p>
+
+          <div class="hrps">
+            <div class="hrpsh">SECRET COMMIT = ROCK, PAPER, SCISSORS</div>
+            <div class="hcycle"><span><i data-icon="strike"></i>STRIKE</span><small>beats</small><span><i data-icon="grab"></i>GRAB</span><small>beats</small><span><i data-icon="evade"></i>EVADE</span><small>beats</small><span><i data-icon="strike"></i>STRIKE</span></div>
+            <p>Bet Rage (0 to 4) for bigger damage: <b>10 + 8 per point</b>. Win with your Hidden Style: <b>+50%</b>. Defending? Guess their style and the hit <b>reverses</b>. 3 per fighter, per match.</p>
+          </div>
+
+          <div class="hkeys">
+            <div class="hkh">CONTROLS</div>
+            <div class="hkgrid">
+              <div><kbd>A</kbd><kbd>D</kbd><span>move</span></div>
+              <div><kbd>W</kbd><span>jump</span></div>
+              <div><kbd>W</kbd>+<kbd>D</kbd><span>flip</span></div>
+              <div><kbd>S</kbd><span>block</span></div>
+              <div><kbd>J</kbd><span>jab</span></div>
+              <div><kbd>K</kbd><span>cross</span></div>
+              <div><kbd>L</kbd><span>kick</span></div>
+              <div><kbd>S</kbd>+<kbd>L</kbd><span>sweep</span></div>
+              <div><kbd>U</kbd><span>uppercut</span></div>
+              <div><kbd>I</kbd><kbd>O</kbd><span>powers</span></div>
+              <div class="hot"><kbd>SPACE</kbd><span>Commit</span></div>
+              <div><kbd>ESC</kbd><span>pause</span></div>
+            </div>
+            <p class="hsub"><b>Controller:</b> stick moves, up jumps, X / Y / A / B strike, LB / RB powers, RT commits. <b>Phone:</b> stick (flick up to jump, down to block) + buttons. In the air, any strike is a flying kick. The uppercut beats jumps; jumps beat fireballs.</p>
+          </div>
+
+          <div class="hmodes">
+            <div><i data-icon="trophy"></i><b>LADDER</b><span>8 bosses. Lose once, start over.</span></div>
+            <div><i data-icon="swords"></i><b>VERSUS</b><span>1v1 online. Challenge anyone on the board.</span></div>
+            <div><i data-icon="coin"></i><b>cBLOOD</b><span>Private token. Ranked wins pay; wagers stay sealed.</span></div>
+            <div><i data-icon="shield"></i><b>FAIR</b><span>Encrypted boss dice. Every move revealed at the end.</span></div>
+          </div>
+          <p class="hsub">Practice is unranked; Ranked counts for the leaderboard. Everything runs on Sepolia and the gas is paid for you.</p>
           <p class="disclaim">This project is not audited, endorsed or operated by Zama. Use at your own risk. Sepolia testnet only.</p>
         </div>
         <div class="row"><button class="back">BACK</button><button class="reonboard">REPLAY ONBOARDING</button><button class="howtrain primary">TRAINING</button></div>
@@ -299,11 +338,17 @@
       </section>
 
       <section class="screen hidden" id="scr-result" data-title="RESULTS">
-        <div class="resulttitle"></div>
-        <div class="resultsub"></div>
-        <div class="revealtable"></div>
-        <div class="txs"></div>
-        <div class="row"><button class="share">SHARE</button><button class="again primary">CONTINUE</button><button class="home">MENU</button></div>
+        <div class="rposter">
+          <div class="rkick"></div>
+          <div class="resulttitle"></div>
+          <div class="rscore"></div>
+          <div class="resultsub"></div>
+          <div class="rstats"></div>
+          <div class="rpay"></div>
+          <div class="revealtable"></div>
+          <div class="txs"></div>
+          <div class="row"><button class="again primary">CONTINUE</button><button class="share"><i data-icon="share"></i> SHARE</button><button class="home">MENU</button></div>
+        </div>
       </section>
     </div>
 
