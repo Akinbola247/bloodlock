@@ -243,9 +243,9 @@ export class Post {
   }
 
   /** Clash cinematic look: letterbox bars + drained colour that keeps the reds. */
-  setCinematic(on: boolean) {
+  setCinematic(on: boolean, mood = on ? 1 : 0) {
     this.letterboxTarget = on ? 1 : 0;
-    this.moodTarget = on ? 1 : 0;
+    this.moodTarget = mood;
   }
 
   setSize(w: number, h: number, pixelRatio: number) {

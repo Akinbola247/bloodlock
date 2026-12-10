@@ -279,6 +279,7 @@ export class Match {
       f.model.visible = true;
     }
     const matchOver = (ws !== null && this.wins[ws] >= ROUNDS_TO_WIN) || this.round >= MAX_ROUNDS;
+    let finale: Promise<void> | undefined;
     if (reason === "KO" && l) {
       this.slowmo = 0.35;
       l.play("ko", 0.05, 0.9);
@@ -288,7 +289,8 @@ export class Match {
       this.stage.addShake(0.5);
       this.stage.impact(1, 0.55, "#ffffff");
       this.fx.spark(this.v.set(l.x, 1.2, 0.1), w!.def.color, 90);
-      this.hud.banner(matchOver ? w!.def.finisher : "K.O.", "red", 1700);
+      this.hud.banner(matchOver ? w!.def.finisher : "K.O.", "red", matchOver ? 2600 : 1700);
+      if (matchOver) finale = this.finisherCam(w!, l);
     } else {
       this.hud.banner(winner < 0 ? "DRAW" : "TIME", "", 1500);
       if (l) {
@@ -299,9 +301,10 @@ export class Match {
     }
     this.hud.setRounds(0, this.wins[0]);
     this.hud.setRounds(1, this.wins[1]);
-    await sleep(1800);
+    if (finale) await finale;
+    else await sleep(1800);
     this.slowmo = 1;
-    if (w) {
+    if (w && !finale) {
       w.play("taunt", 0.3);
       w.setState("victory");
     }
@@ -335,7 +338,8 @@ export class Match {
     this.powers.update(dt, this.stage.clock.elapsedTime);
     this.f.forEach((f, i) => this.trails[i]?.update(dt, f.strikingLimb(), this.stage.camera));
     this.fx.update(dt);
-    this.stage.frame(this.f[0].x, this.f[1].x, rawDt, this.phase === "commit" || (this.phase === "roundEnd" && this.slowmo < 1), Math.max(this.f[0].y, this.f[1].y));
+    if (this.shot) this.stage.cinematic(this.shot.pos, this.shot.look, rawDt, this.shot.rate, this.shot.roll);
+    else this.stage.frame(this.f[0].x, this.f[1].x, rawDt, this.phase === "commit" || (this.phase === "roundEnd" && this.slowmo < 1), Math.max(this.f[0].y, this.f[1].y));
     if (this.comboT > 0) {
       this.comboT -= rawDt;
       if (this.comboT <= 0) this.hud.combo(0);
@@ -785,6 +789,72 @@ export class Match {
     this.resumeBrawl();
   }
 
+  // ======================================================================= finisher cameras
+  /** while set, the camera is directed (finisher) instead of framing the pair */
+  private shot: { pos: THREE.Vector3; look: THREE.Vector3; rate: number; roll: number } | null = null;
+
+  /**
+   * The match-winning KO as a short directed sequence, one per fighter (named by `def.finisher`): letterbox,
+   * slow motion, three shots — the blow landing low beside the loser, the fighter's own signature shot, then a
+   * crane up to a hero shot of the winner over the fallen rival while the taunt plays.
+   */
+  private async finisherCam(w: Fighter, l: Fighter) {
+    const dir = Math.sign(l.x - w.x) || 1; // from the winner toward the loser
+    const mid = (w.x + l.x) / 2;
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const shot = (pos: THREE.Vector3, look: THREE.Vector3, rate: number, roll = 0, snap = false) => {
+      this.shot = { pos, look, rate, roll };
+      if (snap) this.stage.snapCamera(pos, look);
+    };
+    const alive = () => this.phase === "roundEnd";
+    this.stage.post.setCinematic(true, 0.35);
+    this.input.clear();
+    // 1 · the blow lands: snap low behind the loser, looking back up at the winner
+    this.slowmo = 0.18;
+    shot(V(l.x + dir * 2.3, 0.42, 1.9), V(mid, 1.15, 0), 2.5, 0, true);
+    await sleep(850);
+    if (!alive()) return this.endFinisher();
+    // 2 · the signature shot
+    const c = w.def.color;
+    switch (w.def.id) {
+      case 0: // IRONHAND · LAST STOP: dutch-angle push-in on the fist, a gold shockwave under the fallen
+        shot(V(w.x + dir * 1.3, 0.85, 2.0), V(w.x, 1.5, 0), 3.2, -0.2 * dir, true);
+        this.fx.ring(this.v.set(l.x, 0.05, 0), c, 3.2, true, 0.6);
+        this.stage.addShake(0.35);
+        break;
+      case 1: // NYXA · SEALED SHUT: straight down from above, a violet glyph closing over the loser
+        shot(V(mid + dir * 0.3, 7, 0.9), V(mid, 0, 0), 1.6, 0, true);
+        this.fx.ring(this.v.set(l.x, 0.04, 0), c, 2.6, true, 0.9);
+        this.fx.spark(this.v.set(l.x, 0.6, 0), c, 60, 0.8);
+        break;
+      case 2: // KORRAN · ERUPTION: ground level, the floor shaking, an ember column out of the fallen
+        shot(V(mid, 0.28, 4.4), V(mid, 1.7, 0), 4);
+        for (let k = 0; k < 4; k++) setTimeout(() => alive() && this.fx.spark(this.v.set(l.x, 0.3 + k * 0.5, 0), c, 40, 1.3), k * 140);
+        this.fx.dust(this.v.set(l.x, 0.05, 0), 30, 1.8);
+        this.stage.addShake(0.5);
+        break;
+      default: // HARMATTAN · DRY SEASON: a side dolly sweeping past through the dust
+        shot(V(w.x - dir * 3.2, 1.25, 3.1), V(w.x, 1.2, 0), 2.5, 0, true);
+        this.fx.dust(this.v.set(l.x, 0.05, 0), 26, 2.2);
+        setTimeout(() => alive() && shot(V(l.x + dir * 3.2, 1.25, 3.1), V(l.x, 0.9, 0), 1.1), 120);
+        break;
+    }
+    this.stage.impact(0.8, 0.4, c);
+    await sleep(1100);
+    if (!alive()) return this.endFinisher();
+    // 3 · hero shot: crane up and back over the winner, the taunt in real time
+    this.slowmo = 1;
+    w.play("taunt", 0.3);
+    w.setState("victory");
+    shot(V(w.x - dir * 1.5, 2.3, 5.4), V(w.x + dir * 0.7, 1.05, 0), 1.4);
+    await sleep(1500);
+  }
+  private endFinisher() {
+    this.shot = null;
+    this.slowmo = 1;
+    this.stage.post.setCinematic(false);
+  }
+
   /** the winner of a Secret Commit performs its sealed style on the loser */
   private async execute(w: Fighter, l: Fighter, move: number | undefined, damage: number) {
     const dir = Math.sign(l.x - w.x) || 1;
@@ -895,6 +965,7 @@ export class Match {
   }
 
   dispose() {
+    this.endFinisher();
     this.stage.busy = false;
     this.closeCommit();
     this.offs.forEach((o) => o());

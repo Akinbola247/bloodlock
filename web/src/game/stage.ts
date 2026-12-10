@@ -3,6 +3,9 @@ import { Post } from "./render/post";
 import { bakeEnvironment } from "./render/env";
 import type { Arena } from "./arenas/types";
 import { createPit } from "./arenas/pit";
+import { createMarket } from "./arenas/market";
+
+export type ArenaId = "pit" | "market";
 
 /**
  * Quality tiers, weakest first. The governor starts from a device guess and steps down whenever the
@@ -103,18 +106,22 @@ export class Stage {
     this.scene.add(this.hemi, this.key, this.key.target, this.back);
 
     this.post = new Post(this.renderer, this.scene, this.camera);
-    this.setArena(createPit(this.renderer, this.lowPower));
+    const pit = createPit(this.renderer, this.lowPower);
+    this.arenaCache.set(pit.id, pit);
+    this.setArena(pit);
     this.applyTier();
     window.addEventListener("resize", () => this.resize());
   }
 
   /** Swap the set: geometry, environment map, fog, lights and colour grade all come from the arena. */
   setArena(a: Arena) {
-    this.arena?.dispose();
+    if (this.arena) this.scene.remove(this.arena.group);
     this.arena = a;
     this.scene.add(a.group);
-    this.envTex?.dispose();
-    this.envTex = bakeEnvironment(this.renderer, a.env);
+    let env = this.envs.get(a.id);
+    if (!env) this.envs.set(a.id, (env = bakeEnvironment(this.renderer, a.env)));
+    this.envTex = env;
+    a.setQuality?.(this.tier);
     this.scene.environment = this.envTex;
     this.scene.environmentIntensity = a.lighting.envIntensity;
     this.scene.background = new THREE.Color(a.fog.color);
@@ -130,6 +137,21 @@ export class Stage {
     this.hemi.intensity = L.hemi.intensity;
     this.post.setGrade(a.grade);
   }
+
+  /**
+   * Switch to another set. Both arenas stay built once made (canvas textures and the env bake are the slow part)
+   * and carry the same number of point lights, so a swap never recompiles a material that has already been seen.
+   * Resolves once the new set's own shaders are compiled (in parallel, off the main thread where supported).
+   */
+  useArena(id: ArenaId): Promise<void> {
+    if (this.arena?.id === id) return Promise.resolve();
+    let a = this.arenaCache.get(id);
+    if (!a) this.arenaCache.set(id, (a = id === "market" ? createMarket(this.renderer, this.lowPower) : createPit(this.renderer, this.lowPower)));
+    this.setArena(a);
+    return this.prewarm();
+  }
+  private arenaCache = new Map<string, Arena>();
+  private envs = new Map<string, THREE.Texture>();
 
   /**
    * Boot-time GPU benchmark (on the title screen, before anyone is fighting): time a few frames with
@@ -233,7 +255,7 @@ export class Stage {
   }
 
   /** Menu / attract camera: ease toward a pose (no fighter framing). `rate` is how quickly it catches up. */
-  cinematic(pos: THREE.Vector3, look: THREE.Vector3, dt: number, rate = 2.2) {
+  cinematic(pos: THREE.Vector3, look: THREE.Vector3, dt: number, rate = 2.2, roll = 0) {
     const k = 1 - Math.exp(-dt * rate);
     this.camPos.lerp(pos, k);
     this.camTarget.lerp(look, k);
@@ -244,10 +266,14 @@ export class Stage {
       this.shake = Math.max(0, this.shake - dt * 1.8);
     }
     this.camera.lookAt(this.camTarget);
+    this.roll += (roll - this.roll) * k;
+    if (Math.abs(this.roll) > 1e-3) this.camera.rotateZ(this.roll);
     const kp = this.arena.lighting.key.pos;
     this.key.target.position.set(look.x, 0.8, 0);
     this.key.position.set(look.x + kp[0], kp[1], kp[2]);
   }
+
+  private roll = 0;
 
   /** menus light the showcase fighters a little hotter than a fight (intensity only: no recompiles) */
   menuLight(k: number) {
@@ -312,6 +338,7 @@ export class Stage {
   /** lift = the higher fighter's feet above the floor: the camera rises and pulls back to keep a jump in frame */
   private lift = 0;
   frame(x1: number, x2: number, dt: number, closeUp = false, lift = 0) {
+    this.roll = 0;
     // rise fast, settle slowly (no bob on every landing)
     this.lift += (lift - this.lift) * (1 - Math.exp(-dt * (lift > this.lift ? 8 : 2.5)));
     const mid = (x1 + x2) / 2;
