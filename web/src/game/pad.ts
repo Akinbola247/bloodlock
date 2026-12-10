@@ -5,12 +5,14 @@
  *
  *   fight:  D-pad / left stick move · ↓ or LT block · X jab · Y cross · A kick · B uppercut
  *           LB / RB powers · RT Secret Commit · START pause
+ *   street: D-pad / stick walk · A interact · X dig · Y relics · B / START leave (AFTER DARK)
  *   menus:  D-pad / stick move the cursor · A confirm · B back · START confirm · X / Y / B pick a
  *           Secret Commit style (J / K / L) while that panel is open
  */
-type Ctx = "fight" | "ui";
+type Ctx = "fight" | "ui" | "street";
 
 const FIGHT: Record<number, string> = { 2: "KeyJ", 3: "KeyK", 0: "KeyL", 1: "KeyU", 4: "KeyI", 5: "KeyO", 7: "Space", 6: "ArrowDown", 9: "Escape", 8: "Escape" };
+const STREET: Record<number, string> = { 0: "KeyE", 2: "KeyF", 3: "KeyB", 1: "Escape", 9: "Escape", 8: "Escape" };
 const UI: Record<number, string> = { 0: "Enter", 1: "Escape", 9: "Enter", 8: "Escape", 2: "KeyJ", 3: "KeyK", 5: "KeyL" };
 
 export class Pad {
@@ -51,7 +53,7 @@ export class Pad {
     if (b(15) || ax > 0.5) want.add("ArrowRight");
     if (b(13) || ay > 0.55) want.add("ArrowDown");
     if (b(12) || ay < -0.55) want.add("ArrowUp");
-    const map = ctx === "fight" ? FIGHT : UI;
+    const map = ctx === "fight" ? FIGHT : ctx === "street" ? STREET : UI;
     for (const k in map) if (b(Number(k))) want.add(map[k]);
     // in a fight, up is the jump key (W), so the D-pad never drives the Secret Commit bet by accident
     if (ctx === "fight" && want.delete("ArrowUp")) want.add("KeyW");

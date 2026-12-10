@@ -6,6 +6,8 @@ import type { AttackKind } from "./fighter";
 export class Input {
   left = false;
   right = false;
+  /** W / ↑ held (the street walks into the depth with it; fights use it as an edge-triggered jump) */
+  up = false;
   private keyBlock = false;
   private touchBlock = false;
   private stickBlock = false;
@@ -31,6 +33,7 @@ export class Input {
       if (e.code === "KeyA" || e.code === "ArrowLeft") this.left = true;
       if (e.code === "KeyD" || e.code === "ArrowRight") this.right = true;
       if (e.code === "KeyS" || e.code === "ArrowDown") this.block = true;
+      if (e.code === "KeyW" || e.code === "ArrowUp") this.up = true;
       if (!e.repeat && map[e.code]) this.pressed.push(map[e.code]);
       if (!e.repeat && (e.code === "KeyW" || e.code === "ArrowUp") && this.enabled) this.jumpPressed = true;
       if (!e.repeat && e.code === "Space" && this.enabled) {
@@ -44,6 +47,7 @@ export class Input {
       if (e.code === "KeyA" || e.code === "ArrowLeft") this.left = false;
       if (e.code === "KeyD" || e.code === "ArrowRight") this.right = false;
       if (e.code === "KeyS" || e.code === "ArrowDown") this.block = false;
+      if (e.code === "KeyW" || e.code === "ArrowUp") this.up = false;
     });
   }
 
@@ -173,7 +177,7 @@ export class Input {
 
   /** drop every held direction (pause, losing focus) so nothing stays stuck down */
   releaseAll() {
-    this.left = this.right = false;
+    this.left = this.right = this.up = false;
     this.keyBlock = this.touchBlock = this.stickBlock = false;
     this.clear();
   }

@@ -4,6 +4,7 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/800.css";
 import "./style.css";
 import "./arcade.css";
+import "./street.css";
 import * as THREE from "three";
 import { Contract, JsonRpcProvider, ZeroAddress } from "ethers";
 import { Stage, type ArenaId } from "./game/stage";
@@ -22,6 +23,8 @@ import { connectGasless, connectInjected, hasInjected, hasLocalKey, balanceOf, s
 import { relayerInfo, type RelayerInfo } from "./chain/aa";
 import { prewarmFhe } from "./chain/fhe";
 import { Economy, economyAddresses, type Challenge } from "./chain/economy";
+import { WorldClient, worldAddresses } from "./chain/world";
+import { AfterDark } from "./ui/afterdark";
 import { ICON } from "./ui/icons";
 import { Room } from "./net/peer";
 import { renderPortraits } from "./ui/portraits";
@@ -81,6 +84,20 @@ const fx = new Fx(stage.scene, stage.camera, $("#fxlayer"));
 fx.setVolume(opts.volume);
 const nav = new Nav();
 const showcase = new Showcase(stage, FIGHTERS);
+const afterDark = new AfterDark({
+  stage,
+  showcase,
+  input,
+  nav,
+  fx,
+  toast: (m, ms) => toast(m, ms),
+  ask: (t, x, y, n) => ask(t, x, y, n),
+  world: () => world,
+  econ: () => econ,
+  pick: () => pick,
+  fight: (npc) => streetFight(npc),
+  exit: () => exitStreet(),
+});
 const intro = new Intro(stage, fx, $("#intro"), stage.lowPower);
 if (import.meta.env.DEV) Object.assign(window, { __stage: stage });
 input.bindTouch($("#hud"));
@@ -93,13 +110,14 @@ pad.onActive = () => nav.setDevice("pad");
 pad.onConnect = (n) => toast(`${n || "Controller"} connected`);
 
 /** which part of the front end owns the screen */
-let front: "boot" | "gate" | "intro" | "title" | "menu" | "vs" | "match" = "boot";
+let front: "boot" | "gate" | "intro" | "title" | "menu" | "vs" | "match" | "street" = "boot";
 let paused = false;
 let modalOpen = false;
 let pauseFrames = 0;
 let vsAt = 0;
-nav.enabled = () => front !== "match" || paused || modalOpen || !match;
-pad.context = () => (front === "match" && match && !paused && !modalOpen && match.phase !== "commit" ? "fight" : "ui");
+nav.enabled = () => (front === "street" ? afterDark.panelOpen || modalOpen : front !== "match" || paused || modalOpen || !match);
+pad.context = () =>
+  front === "street" ? (afterDark.panelOpen || modalOpen ? "ui" : "street") : front === "match" && match && !paused && !modalOpen && match.phase !== "commit" ? "fight" : "ui";
 
 // the player's choices survive a reload
 let net: "practice" | "ranked" = store.get("bloodlock.net") === "ranked" ? "ranked" : "practice";
@@ -108,6 +126,8 @@ let account: Account | null = null;
 let chain: ChainBackend | null = null;
 /** cBLOOD (ERC-7984), the vault and the lobby: created with the account */
 let econ: Economy | null = null;
+/** AFTER DARK: the street district (BloodlockWorld / Crews / Auction): created with the economy */
+let world: WorldClient | null = null;
 let mode: "ladder" | "versus" = "ladder";
 let pick = clampInt(store.get("bloodlock.pick"), 0, 3);
 let style = clampInt(store.get("bloodlock.style"), 0, 2);
@@ -156,6 +176,9 @@ function frame(now: number) {
       if (match) {
         // fighters exist only once the match has loaded (the VS splash covers the load)
         if (front === "match" && !(paused && freezable())) match.update(dt);
+      } else if (front === "street") {
+        afterDark.update(dt);
+        fx.update(dt);
       } else {
         showcase.update(dt);
         if (showcase.view === "title") intro.settle(clock);
@@ -476,6 +499,7 @@ $$<HTMLButtonElement>("[data-go]").forEach((b) =>
       renderOptions();
       go("scr-options");
     } else if (g === "training") void startTraining();
+    else if (g === "street") void enterStreet();
   }),
 );
 $(".reonboard").addEventListener("click", () => openOnboarding());
@@ -560,6 +584,8 @@ function startEconomy() {
   const addrs = economyAddresses();
   if (!addrs || !account || !chain || econ) return;
   econ = new Economy(account, chain, addrs);
+  const wa = worldAddresses();
+  if (wa) world = new WorldClient(account, chain, econ, wa);
   $(".purse").classList.remove("hidden");
   renderPurse();
   void econ.ensureStarter();
@@ -1309,9 +1335,10 @@ async function versusHandshake(r: Room) {
 // ------------------------------------------------------------------ arenas
 /** Ladder floors alternate sets; a duel picks one from its room code (both browsers agree); training is the Pit. */
 const MARKET_FLOORS = new Set([1, 4, 6]);
-function arenaFor(setup: { mode: string; floor?: number; room?: Room }): ArenaId {
+function arenaFor(setup: { mode: string; floor?: number; room?: Room; street?: boolean }): ArenaId {
   const forced = new URLSearchParams(location.search).get("arena");
   if (forced === "pit" || forced === "market") return forced;
+  if (setup.street) return "market";
   if (setup.mode === "ladder") return MARKET_FLOORS.has(setup.floor ?? 0) ? "market" : "pit";
   if (setup.mode === "pvp" && setup.room?.code) return [...setup.room.code].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 2 ? "market" : "pit";
   return "pit";
@@ -1369,8 +1396,9 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   paused = false;
   if (import.meta.env.DEV) Object.assign(window, { __match: m });
   be.onTx = (e) => hud.chain(e, account?.kind === "gasless");
-  const foot =
-    setup.mode === "ladder"
+  const foot = setup.street
+    ? `RUST MARKET · STREET FIGHT · ZAMA FHE`
+    : setup.mode === "ladder"
       ? `${FLOORS[setup.floor].toUpperCase()} · ${be.kind === "ranked" ? "RANKED" : "PRACTICE"} · ZAMA FHE`
       : setup.mode === "pvp"
         ? `VERSUS · ${be.kind === "ranked" ? "RANKED" : "PRACTICE"} · ZAMA FHE`
@@ -1394,7 +1422,7 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   fx.music("fight");
   applyTouch();
   onMatch?.(m);
-  const saver = setup.mode === "pvp" ? 0 : window.setInterval(() => saveSession(m, setup), 2000);
+  const saver = setup.mode === "pvp" || setup.street ? 0 : window.setInterval(() => saveSession(m, setup), 2000);
   const result = await m.start();
   clearInterval(saver);
   store.drop(SESSION_KEY);
@@ -1406,6 +1434,7 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   matchSetup = null;
   front = "menu";
   fx.music("menu");
+  if (setup.street) return result; // AFTER DARK takes it from here (keys, crew point)
   if (setup.mode === "training") {
     // the training room is an unranked on-chain match: close it in the background
     (be as ChainBackend).closeInBackground(setup.matchId);
@@ -1616,6 +1645,82 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // ------------------------------------------------------------------ training room
+// ------------------------------------------------------------------ AFTER DARK (the street district)
+async function enterStreet() {
+  if (!worldAddresses()) return toast("AFTER DARK is not deployed in this build");
+  try {
+    backend(false);
+  } catch (e: any) {
+    return toast(e?.message || "Create your fighter account first");
+  }
+  if (!world) startEconomy();
+  if (!world) return toast("Create your fighter account first");
+  loading("Walking into the Rust Market…");
+  try {
+    nav.clear();
+    $("#menu").classList.add("hidden");
+    front = "street";
+    await afterDark.enter();
+  } catch (e: any) {
+    console.error(e);
+    afterDark.leave();
+    enterMenu();
+    toast(e?.message || "Could not open the street");
+  } finally {
+    loading(null);
+  }
+}
+
+function exitStreet() {
+  afterDark.leave();
+  enterMenu();
+}
+
+/** a street fight: an unranked on-chain match against the challenger, then back to the street */
+async function streetFight(npc: number): Promise<{ won: boolean; matchId?: string } | null> {
+  let out: { won: boolean; matchId?: string } | null = null;
+  try {
+    const be = backend(false);
+    loading("Checking the chain…");
+    if (!(await be.clearStale("ladder", confirmForfeit, (m) => loading(m)))) return null;
+    loading("Sealing your Hidden Style on Zama…");
+    const st = await be.startStreetFight(pick, npc, style, (m) => loading(m));
+    loading(null);
+    afterDark.street.suspend(true);
+    $("#street").classList.add("hidden");
+    const result = await runMatch({
+      mode: "ladder" as const,
+      street: true,
+      backend: be,
+      defs: [FIGHTERS[pick], FIGHTERS[npc]] as [any, any],
+      mySide: 0 as const,
+      matchId: st.matchId,
+      maxHp: [100, st.bossHp] as [number, number],
+      floor: npc,
+      floorName: "Rust Market",
+      style,
+      tags: [fighterName(), "STREET CHALLENGER"] as [string, string],
+    });
+    if (result) out = { won: result.won, matchId: await st.matchId.catch(() => undefined) };
+  } catch (e: any) {
+    console.error(e);
+    toast(e?.shortMessage || e?.message || "The fight could not start");
+  } finally {
+    loading(null);
+    if (afterDark.active) {
+      // runMatch may have fallen back to the menu: the street takes the screen again
+      nav.clear();
+      showcase.hide();
+      $("#menu").classList.add("hidden");
+      front = "street";
+      await stage.useArena("market");
+      afterDark.street.suspend(false);
+      $("#street").classList.remove("hidden");
+    }
+  }
+  return out;
+}
+
 async function startTraining() {
   fx.unlock();
   let be: ChainBackend;
@@ -2043,5 +2148,7 @@ renderProfile();
   hud,
   fx,
   stage,
+  afterDark,
+  world: () => world,
 };
 void boot();

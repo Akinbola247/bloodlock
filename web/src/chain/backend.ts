@@ -233,13 +233,27 @@ export class ChainBackend implements Backend {
   }
 
   async startLadder(fighter: number, style: number, stage: Stage): Promise<LadderStart> {
+    this.street = false;
     const floor = await this.ladderFloor();
     const { matchId } = await this.openLadder(fighter, floor, style, this.ranked, this.ranked ? "Enter ladder" : "Enter practice", stage);
     return { matchId, floor, bossFighter: floor % 4, bossHp: bossHp(floor) };
   }
 
+  /**
+   * AFTER DARK street fight: an unranked match on the floor whose boss is the challenger (floor % 4), so the win
+   * is a finished on-chain match that BloodlockWorld.claimFight can check. It never moves the Practice ladder.
+   */
+  async startStreetFight(fighter: number, floor: number, style: number, stage: Stage): Promise<LadderStart> {
+    this.street = true;
+    const { matchId } = await this.openLadder(fighter, floor, style, false, "Street fight", stage);
+    return { matchId, floor, bossFighter: floor % 4, bossHp: bossHp(floor) };
+  }
+  /** the current ladder match is a street fight (no Practice ladder bookkeeping) */
+  street = false;
+
   /** the training room: an unranked floor-1 match on the Ladder contract, closed when you leave */
   async startTraining(fighter: number, style: number, stage: Stage): Promise<{ matchId: Promise<string> }> {
+    this.street = false;
     return this.openLadder(fighter, 0, style, false, "Open training room", stage);
   }
 
@@ -430,6 +444,7 @@ export class ChainBackend implements Backend {
   }
 
   finishMatch(won: boolean) {
+    if (this.street) return void (this.street = false);
     if (this.ranked || this.contract !== this.ladder) return; // Ranked progress lives on-chain
     this.practiceFloor = won ? (this.practiceFloor + 1) % 8 : 0;
     localStorage.setItem("bloodlock.practice.floor", String(this.practiceFloor));

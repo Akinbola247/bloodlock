@@ -187,6 +187,7 @@
       <section class="screen" id="scr-main" data-title="MAIN MENU">
         <nav class="mlist">
           <button data-go="ladder" data-desc="Eight floors of bosses who choose their moves with on-chain encrypted randomness. Lose once and the run is over."><span>THE LADDER</span><small>SOLO · 8 FLOORS · PERMADEATH</small></button>
+          <button data-go="street" data-desc="Walk the Rust Market at night. Open sealed caches, dig for an encrypted treasure, crack the Lock, join a crew, sell relics by sealed bid. Every secret is FHE-encrypted on Sepolia."><span>AFTER DARK</span><small>STORY DISTRICT · LOOT · CREWS · AUCTION</small></button>
           <button data-go="versus" data-desc="1v1 against a friend over a direct peer-to-peer link. Every Secret Commit is resolved under FHE by the contract, in Practice and Ranked."><span>VERSUS</span><small>1V1 ONLINE · SEALED CLASHES</small></button>
           <button data-go="training" data-desc="Ten quick drills: movement, every strike, blocking, both powers, a Secret Commit and a counter."><span>TRAINING</span><small>LEARN EVERY MOVE</small></button>
           <button data-go="board" data-desc="Ladder clears and versus records, read straight from the chain. Proof-verified results only."><span>LEADERBOARD</span><small>ON-CHAIN RESULTS</small></button>
@@ -375,6 +376,26 @@
     </div>
 
     <!-- ===================== MODAL ===================== -->
+    <!-- ===================== AFTER DARK (the street) ===================== -->
+    <div id="street" class="hidden">
+      <div class="sttop">
+        <div class="stplace"><b>AFTER DARK</b><small>RUST MARKET · ZAMA FHE · SEPOLIA</small></div>
+        <div class="ststats">
+          <span class="stkeys" title="Street keys: a cache, a dig or a Lock guess costs one"><i data-icon="key"></i><b>–</b><small>KEYS</small></span>
+          <span class="stpurse" title="cBLOOD, encrypted: only your key decrypts it"><i data-icon="lock"></i><b>SEALED</b><small>cBLOOD</small></span>
+          <span class="stcrew"><i data-icon="shield"></i><b>NO CREW</b><small>CREW</small></span>
+        </div>
+      </div>
+      <div class="stprompt hidden"><kbd class="k">E</kbd><div><b></b><small></small></div></div>
+      <div class="stheat hidden"><b></b><small></small></div>
+      <div class="sthelp"><span><kbd>WASD</kbd> walk</span><span><kbd>E</kbd> interact</span><span><kbd>F</kbd> dig here</span><span><kbd>B</kbd> relics</span><span><kbd>ESC</kbd> leave</span></div>
+      <div class="sttouch">
+        <div class="sstick"><div class="knob"></div></div>
+        <div class="sbtns"><button data-sk="bag">BAG</button><button data-sk="dig">DIG</button><button data-sk="use" class="primary">USE</button><button data-sk="exit">EXIT</button></div>
+      </div>
+      <div class="stpanel hidden"><div class="sph"><b></b><button class="spx">CLOSE</button></div><div class="spb"></div></div>
+    </div>
+
     <div id="modal" class="hidden">
       <div class="mcard"><div class="mh"></div><div class="mt"></div><div class="row"><button class="mno">CANCEL</button><button class="myes primary">CONFIRM</button></div></div>
     </div>
