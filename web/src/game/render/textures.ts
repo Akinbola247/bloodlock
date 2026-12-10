@@ -17,14 +17,14 @@ export function rng(seed: number) {
   };
 }
 
-function canvas(w: number, h = w) {
+export function canvas(w: number, h = w) {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   return { c, g: c.getContext("2d", { willReadFrequently: true })! };
 }
 
-function tex(c: HTMLCanvasElement, srgb: boolean, repeat = false) {
+export function tex(c: HTMLCanvasElement, srgb: boolean, repeat = false) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -35,7 +35,7 @@ function tex(c: HTMLCanvasElement, srgb: boolean, repeat = false) {
 }
 
 /** Height (red channel of a greyscale canvas) → tangent-space normal map. */
-function heightToNormal(src: HTMLCanvasElement, strength: number, wrap: boolean) {
+export function heightToNormal(src: HTMLCanvasElement, strength: number, wrap: boolean) {
   const w = src.width,
     h = src.height;
   const hd = src.getContext("2d")!.getImageData(0, 0, w, h).data;
@@ -69,7 +69,7 @@ function heightToNormal(src: HTMLCanvasElement, strength: number, wrap: boolean)
 }
 
 /** Per-pixel grit on top of whatever is already in the canvas (cheap hash noise, two scales). */
-function grit(g: CanvasRenderingContext2D, w: number, h: number, amount: number, r: () => number) {
+export function grit(g: CanvasRenderingContext2D, w: number, h: number, amount: number, r: () => number) {
   const img = g.getImageData(0, 0, w, h);
   const d = img.data;
   for (let i = 0; i < d.length; i += 4) {
@@ -81,7 +81,7 @@ function grit(g: CanvasRenderingContext2D, w: number, h: number, amount: number,
   g.putImageData(img, 0, 0);
 }
 
-function blobs(g: CanvasRenderingContext2D, size: number, n: number, colors: string[], maxR: number, alpha: number, r: () => number, wrap = true) {
+export function blobs(g: CanvasRenderingContext2D, size: number, n: number, colors: string[], maxR: number, alpha: number, r: () => number, wrap = true) {
   for (let i = 0; i < n; i++) {
     g.fillStyle = colors[i % colors.length];
     g.globalAlpha = r() * alpha;
@@ -99,7 +99,7 @@ function blobs(g: CanvasRenderingContext2D, size: number, n: number, colors: str
   g.globalAlpha = 1;
 }
 
-function crack(g: CanvasRenderingContext2D, x: number, y: number, len: number, step: number, r: () => number, branch = 2) {
+export function crack(g: CanvasRenderingContext2D, x: number, y: number, len: number, step: number, r: () => number, branch = 2) {
   let a = r() * Math.PI * 2;
   g.beginPath();
   g.moveTo(x, y);
