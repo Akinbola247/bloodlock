@@ -78,7 +78,17 @@ export class Economy {
   /** decrypt handles this player is allowed to read (one signature, one KMS request) */
   async decrypt(pairs: { handle: string; contractAddress: string }[]): Promise<bigint[]> {
     const live = pairs.filter((p) => p.handle && p.handle !== ZERO);
-    const out = live.length ? await fheUserDecrypt(live, this.acc.address, this.sign) : {};
+    let out: Record<string, unknown> = {};
+    // a permission granted in the block just mined reaches the Zama gateway a few seconds later: retry that refusal
+    for (let k = 1; live.length; k++) {
+      try {
+        out = await fheUserDecrypt(live, this.acc.address, this.sign);
+        break;
+      } catch (e: any) {
+        if (k >= 8 || !/not authorized/i.test(String(e?.message || e))) throw e;
+        await sleep(2500);
+      }
+    }
     return pairs.map((p) => (p.handle && p.handle !== ZERO ? BigInt((out as any)[p.handle] ?? 0) : 0n));
   }
 
