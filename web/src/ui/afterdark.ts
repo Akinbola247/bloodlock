@@ -477,7 +477,10 @@ export class AfterDark {
     if (!c) return void (this.body().innerHTML = `<p>Could not read the crews right now.</p>`);
     const mine = c.crews.find((x) => x.id === c.mine);
     const captain = mine && mine.captain.toLowerCase() === w.me.toLowerCase();
+    // QA crews stay off the board, like test fighters on the leaderboard (localStorage bloodlock.showtest = 1 shows them)
+    const showTest = localStorage.getItem("bloodlock.showtest") === "1";
     const rows = c.crews
+      .filter((x) => showTest || x.id === c.mine || !/^T3ST/i.test(x.name))
       .slice(0, 12)
       .map(
         (x, i) =>
