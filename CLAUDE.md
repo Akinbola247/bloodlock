@@ -70,6 +70,14 @@ Studio brand (intro ident, footer): **BLOOD SHOT STUDIO** — not "Akinbola247" 
   The CHALLENGES screen (`#scr-duels`, bell in the top bar) lists INCOMING / SENT. Both sides meet with
   `Room.meet(code)`: claim the peer ID, or join if it is taken. Test fighters (ALPHA_/BRAVO_/T3ST_… names) are hidden
   from the leaderboard; `localStorage bloodlock.showtest = 1` shows them (QA only).
+- **AFTER DARK (story district, 10 Dec)** — main menu item 2. `ui/afterdark.ts` (HUD, prompts, panels) drives
+  `game/street.ts` (walkable Rust Market road, x∈[-14,14] z∈[-1.8,3.4] = the 16×8 hunt grid; borrows the showcase's
+  cached fighters, adds no lights). `front = "street"`; nav only while a panel/modal is open; pad context `"street"`
+  (A use, X dig, Y bag, B leave). Keys: daily 5 / 20 h + 2 per street-fight win (≤ 6/day, cap 15). Spots: 6 sealed
+  caches, THE LOCK (4 digits 0–7), CREW BOARD, NIGHT AUCTION, KEY BOX, street challenger (= a Practice ladder match on
+  floor `npc` via `ChainBackend.startStreetFight`, `setup.street` → runMatch returns the result, then `claimFight`).
+  Chain client `chain/world.ts` (`WorldClient`): claims go `askClaim` → `Asked` event handle → `fhePublicDecrypt` →
+  `claimHunt/claimLock(true, proof)`. Dig marks / Lock guesses per round are kept in localStorage.
 - **Arenas** — `stage.useArena("pit" | "market")` caches both sets and their env bakes; both have the same point-light
   count per power level (2, or 0 on low power), so a swap never recompiles. Ladder floors 1, 4, 6 (0-based) are Rust
   Market; a duel picks by room code; training and menus use the Pit (results stay in the fought arena). `?arena=` forces one.
@@ -118,6 +126,11 @@ zama/
 │   ├── contracts/BloodToken.sol        cBLOOD, ERC-7984 confidential token (starter purse, vault-only mint)
 │   ├── contracts/BloodlockVault.sol    encrypted Ranked rewards (randEuint64) + sealed Versus wagers
 │   ├── contracts/BloodlockLobby.sol    names, presence, challenges (events)
+│   ├── contracts/BloodlockWorld.sol    AFTER DARK: keys, sealed caches, hunt, Lock, relics (FHE in WorldRules + WorldSeal libs)
+│   ├── contracts/BloodlockCrews.sol    crews, weekly points/turf, encrypted treasury
+│   ├── contracts/BloodlockAuction.sol  sealed-bid relic auctions (max 12 bids)
+│   ├── test/World.ts                   8 AFTER DARK tests incl. an HCU budget check
+│   ├── deploy/deploy_v4.ts             tag v4: WorldRules, WorldSeal, World, Crews, Auction, wire(), minters
 │   ├── test/Economy.ts                 7 economy/lobby tests (24 total with Bloodlock.ts)
 │   ├── deploy/deploy_v3.ts             tag v3: token, vault, lobby (+ minter), writes deployment.json
 │   ├── test/Bloodlock.ts               17 tests on the FHEVM mock (all passing, incl. gasless 7702 flow + Practice)
@@ -156,6 +169,9 @@ zama/
 │   ├── src/chain/aa.ts                 GaslessAccount: EIP-7702 authorization + EIP-712 batches → relayer
 │   ├── src/chain/fhe.ts                talks to public/fhe-worker.js (relayer SDK in a Web Worker: encrypt, publicDecrypt, userDecrypt)
 │   ├── src/chain/economy.ts            Economy: purse, rewards, stakes/settle, lobby names/challenges/inbox
+│   ├── src/chain/world.ts              WorldClient: AFTER DARK calls (caches, dig, guess, KMS claims, relics, crews, auction)
+│   ├── src/game/street.ts              the walkable street scene (props, grid, camera, spots)
+│   ├── src/ui/afterdark.ts             AFTER DARK HUD + panels; src/street.css
 │   ├── src/game/render/trail.ts        strike trail ribbon (fist/foot during an attack's active window)
 │   ├── src/ui/icons.ts                 inline SVG icon set (no emojis anywhere in the game)
 │   ├── src/chain/wallet.ts             connectGasless (default) or MetaMask
@@ -182,8 +198,14 @@ zama/
 | BloodToken (cBLOOD, ERC-7984) — v3, 10 Dec | `0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3` |
 | BloodlockVault — v3 | `0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a` |
 | BloodlockLobby — v3 (from block 12307890) | `0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3` |
+| WorldRules / WorldSeal (libs) — v4, 10 Dec | `0xB498a96F02f9Ec1df55E51b7470beBEd8977E1E4` / `0xBc498059C932dFF0Fec2a6C6fFab7A1C3084dAc6` |
+| BloodlockWorld — v4 (from block 12309537) | `0xd40FC9b558CB019595095aD300a569DF0DF8CEeD` |
+| BloodlockCrews — v4 | `0xd16AF9189eDd090AC393CDF42fF43623A15f4aB1` |
+| BloodlockAuction — v4 | `0x02647CE40F40bE5aFDEE26cD42BBD9145Ccb1704` |
 
-All 8 verified on Etherscan + Sourcify (10 Dec). Etherscan key via `npx hardhat vars set ETHERSCAN_API_KEY` (never
+All 8 v1–v3 verified on Etherscan + Sourcify (10 Dec); the 5 v4 contracts on Etherscan (`npx hardhat verify`, key via
+`HARDHAT_VAR_ETHERSCAN_API_KEY`; hardhat-deploy's `etherscan-verify` hits the retired v1 API). World/Crews minters on
+cBLOOD; a first v4 World/Crews pair (`0xfF07…B3e3`, `0x24F5…6ed1`) was superseded and its minter rights revoked. Etherscan key via `npx hardhat vars set ETHERSCAN_API_KEY` (never
 commit it); the hardhat Sourcify plugin uses the retired v1 API, so it is disabled and v2 was called directly.
 
 Deployer **and relayer**: `0x6f5aB0EC5755b025978087D45F6c842B61eAD24A` (disposable test key held by Kenny; it was
@@ -206,7 +228,7 @@ never add Claude attribution anywhere). Logs: `npx vercel logs bloodlock.vercel.
 ```bash
 # contracts
 cd contracts && npm install
-npx hardhat test                       # 24 passing on the FHEVM mock
+npx hardhat test                       # 32 passing on the FHEVM mock
 npx hardhat vars set MNEMONIC          # only to redeploy
 npx hardhat deploy --network sepolia   # writes web/src/chain/deployment.json + ABIs
 
@@ -298,6 +320,14 @@ Commit panel: 1/2/3 or click, ↑/↓ bet, Enter.
 - **Bloom boxes**: a stack of additive sparks is a huge HDR point and the UnrealBloomPass coarse mips (one texel
   ≈ 100 px at low tiers) upsample it into a glowing square. Fixed in `post.ts`: high-pass clamped to 1.6 and
   `bloomFactors` [1, .8, .36, .12, .04]. Keep new additive effects modest.
+- **FHEVM HCU limits** (real `HCULimit` runs in the mock): 20M HCU per tx, 5M sequential depth. `test/World.ts` asserts
+  < 75 % for every heavy call (worst: 12-bid auction `finalize` 7.0M). Run `HCU=1 npx hardhat test test/World.ts` to print.
+- **No FHE in constructors on Sepolia**: World's first draws (6 caches + hunt + code ≈ 2.7M gas) pushed its deploy over
+  16.7M at 1,870 gas/B → they live in the one-time `wire()`. Plain `npx hardhat deploy` on the in-process network has no
+  coprocessor, so a constructor that calls FHE reverts there (Sepolia and the test mock are fine).
+- Solidity ICE: arrays of encrypted UDVTs (`euint8[4]`, `externalEuint8[4]`) in external library signatures crash the
+  compiler → use structs / separate params (`WorldRules.Code`, `Cache[6] storage` is fine).
+- ethers v6 `Result.keys` is a method: read tuple getters by index (`playerOf(...)[0]`), not `.keys`.
 - PeerJS: the guest says `hello` as soon as the channel opens, before the host listens → `Room` buffers
   hello/match/ready until `next()` consumes them.
 - Relayer E2E on a local chain: bundle `src/chain/aa.ts` with esbuild (`--define:import.meta.env=…`), run
@@ -350,6 +380,12 @@ Done
       CHALLENGES → "accepted" alert → both meet in the room → fight → results), How to Play on one screen (desktop +
       phones), results poster, slim touch training card, wager arrows fixed, options fixed, **Rust Market arena**,
       **finisher cameras** (all 4 fighters verified).
+
+- [x] 10 Dec (night) — **AFTER DARK** (story mode A + crews + auction): v4 contracts live + verified, 32 tests, relayer
+      allowlist/HEAVY floors, walkable street + panels. Verified on Sepolia in browsers: daily keys, cache open + decrypt,
+      digs (COLD), Lock guess (1/4), crew found + treasury decrypt, relic decrypt, list → second account bids → settle
+      (KMS seat proof) → relic moved; street fight won → `claimFight` +2 keys; KMS claim path (cold flag → refused).
+      Phone 844×390 touch: stick walk, USE, compact panels.
 
 Next (in priority order)
 1. **Ranked versus between two browsers on production**, results reveal, leaderboard. Commit wait is ~35 s

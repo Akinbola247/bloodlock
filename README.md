@@ -50,6 +50,20 @@ zama/
   reward plus a bonus rolled with on-chain encrypted randomness. In Versus you can put up a **sealed wager**: each
   player stakes an encrypted amount, neither ever learns the other's stake, and the winner takes twice the smaller one.
   Balances are encrypted on-chain; only the owner can decrypt theirs (tap the purse in the top bar).
+* **AFTER DARK, the story district.** Walk the Rust Market at night as your fighter (keyboard, pad or touch stick).
+  Five keys a day, two more per street fight you win; a key opens a **sealed cache**, buys a **dig** in the treasure
+  hunt or a **guess** at the Lock. Every secret in the street is encrypted:
+  - *Sealed caches*: six crates whose tier (common → legendary) and cBLOOD were drawn with FHE randomness. Nobody can tell
+    the legendary crate from a common one, so there is nothing to snipe. The opener alone decrypts the loot and gets a
+    **relic** with an encrypted rarity.
+  - *The hunt*: a treasure on a hidden cell of the 16 × 8 road. Your dig position goes in encrypted; the contract answers
+    COLD / WARM / HOT / FOUND to you alone (Manhattan distance under FHE). Nobody can follow your search.
+  - *Crack the Lock*: a 4-digit code drawn under FHE. Guesses are encrypted (no copying from the mempool) and only you learn
+    how many digits sit in place. Each guess grows the pot; a proven crack takes it and opens the old code to everyone.
+  - *Crews*: street-fight wins score weekly points; the leading crew loots +25 %. 10 % of every member's loot goes to an
+    **encrypted crew treasury** only the captain can read or pay out.
+  - *The night auction*: relics sell by **sealed bid** in cBLOOD. The running maximum is kept with `FHE.gt/select`; at
+    the close only the winning seat is opened (KMS proof), the price stays between buyer and seller, losers are refunded.
 * **Everything is on-chain.** Training, Practice and Ranked all run every Hidden Style, Commit, round and move through Sepolia, gas sponsored. Practice is unranked (`startPractice`, `createPvp(…, ranked = false)`): same FHE rules and reveal, but it never touches ladder progress, W/L or the leaderboard. Ranked counts.
 * **Two arenas.** *The Pit*, a ruined sanctum on a lava lake, and *Rust Market*, a Lagos night market after the
   rain: wet asphalt, rusted roofs, a danfo, string lights, neon, drizzle. Ladder floors alternate between them, and a
@@ -74,6 +88,12 @@ Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted F
 | Your cBLOOD balance | everyone but you | ERC-7984 `euint64` balance; the game shows it through **user decryption** (EIP-712 signed request, `userDecrypt`) |
 | Your Ranked loot roll | everyone, until it is in your balance | `base + FHE.randEuint64(16)`, minted straight into your encrypted balance |
 | Your Versus wager | your rival, and everyone else | `externalEuint64` stake + input proof; the vault settles with `FHE.min`, `FHE.add`, `FHE.sub` on ciphertexts |
+| What is inside each sealed cache | **everyone**, until its opener decrypts their own loot | tier from `FHE.randEuint8()` thresholds, amount `base + FHE.randEuint64(16)`; ACL granted to the opener only |
+| Where the treasure is, and where you dug | everyone (the spot), everyone but you (your digs) | spot from `FHE.randEuint8(16/8)`; digs are `externalEuint8` coordinates; heat = `FHE.select` on the encrypted distance |
+| The Lock code, and every guess | everyone, until a proven crack opens the old code | digits from `FHE.randEuint8(8)`; guesses `externalEuint8`; hits = sum of `FHE.eq` |
+| A relic's rarity | everyone but its owner (and whoever they show it to) | `euint8`; `showRelic` grants one buyer, `revealRelic` makes it public |
+| A crew's treasury | rival crews, the members | `euint64`, ACL for the captain; payouts are encrypted and capped with `FHE.min` |
+| Every auction bid, and the price | everyone; the price only to buyer and seller | escrowed `confidentialTransferFrom`, running max with `FHE.gt/select`; only the winning seat is publicly decrypted |
 
 ### Packages
 
@@ -151,6 +171,30 @@ results the game contracts recorded (and those only count after KMS verification
 **User decryption in the browser.** The purse calls `generateKeypair`, `createEIP712`, signs the request with the
 in-browser key, and calls `userDecrypt`. Wager pots and loot rolls are decrypted the same way.
 
+### AFTER DARK: BloodlockWorld, BloodlockCrews, BloodlockAuction
+
+**`BloodlockWorld`** (FHE work in the `WorldRules` / `WorldSeal` libraries, DELEGATECALL):
+- `claimDaily()` (5 keys / 20 h) and `claimFight(matchId)`: a street fight is a Practice `BloodlockLadder` match against
+  the challenger; the World reads the finished match (`status == DONE`, `winner == msg.sender`), pays 2 keys once per
+  match (6 a day) and scores a crew point.
+- `openCache(slot)`: mints the sealed amount (plus the +25 % turf bonus, minus the 10 % crew tax) into the opener's
+  encrypted cBLOOD balance, creates a relic carrying the crate's encrypted tier, and reseals the crate with a new draw.
+- `dig(x, y, proof)` → `heat` (0 cold, 1 warm ≤ 5, 2 hot ≤ 2, 3 found), decryptable by the digger only.
+- `guess(a, b, c, d, proof)` → `hits` (digits in place), decryptable by the guesser only; the pot grows 10 per guess.
+- **Claims are proven, not trusted.** `askClaim(lock)` makes the player's own FOUND / CRACKED flag publicly decryptable
+  and emits its handle; the client fetches the KMS-signed decryption from the Zama relayer and calls
+  `claimHunt(true, proof)` / `claimLock(true, proof)`, which `FHE.checkSignatures` before paying. A cracked Lock emits the
+  old code's handles, now public, so anyone can check the winning guess.
+- Relics: `revealRelic`, `showRelic(id, to)` (one buyer may decrypt), `moveRelic`, and `escrow` for the auction.
+
+**`BloodlockCrews`**: `createCrew` / `joinCrew` / `leaveCrew`, weekly points and leader, `bonusFor(player)` (read by the
+World), an encrypted treasury credited by the World and paid out by the captain with an encrypted, capped amount.
+
+**`BloodlockAuction`**: `list(relic, duration)` escrows the relic; `bid(id, encAmount, proof)` pulls the encrypted bid
+(operator approval in the same gasless batch) and updates `best` / `bestSeat` under FHE; `close(id)` opens only
+`bestSeat`; `finalize(id, seat, proof)` checks the KMS signature, hands over the relic, pays the seller and refunds
+every other bid. Max 12 bids per lot (FHEVM HCU budget: a full 12-bid settle uses 7.0M of the 20M HCU per transaction).
+
 ### Client (browser)
 
 **Loading the SDK** (`web/src/chain/fhe.ts`, `web/public/fhe-worker.js`).
@@ -196,7 +240,7 @@ in-browser key, and calls `userDecrypt`. Wager pots and loot rolls are decrypted
 
 ### Tests on the FHEVM mock
 
-`contracts/test/Bloodlock.ts` (17) and `contracts/test/Economy.ts` (7): 24 tests, all passing. They run the real contracts on the `@fhevm/hardhat-plugin` mock and cover:
+`contracts/test/Bloodlock.ts` (17), `contracts/test/Economy.ts` (7) and `contracts/test/World.ts` (8): 32 tests, all passing. They run the real contracts on the `@fhevm/hardhat-plugin` mock and cover:
 - the full STRIKE/GRAB/EVADE matrix under encryption;
 - bet scaling and the Hidden Style bonus;
 - reversal onto the attacker;
@@ -211,7 +255,11 @@ in-browser key, and calls `userDecrypt`. Wager pots and loot rolls are decrypted
 - cBLOOD: the starter purse decrypts only for its owner, a Ranked ladder win pays `base + roll`, Practice pays nothing;
 - sealed wagers: the winner gets `2 × min`, the loser keeps the rest; a one-sided stake and a cancelled match refund;
   only the two fighters can stake, once each;
-- the lobby: names, challenges, answers.
+- the lobby: names, challenges, answers;
+- AFTER DARK: keys (daily, street-fight wins once per match, cap), sealed caches (loot and rarity readable by the opener
+  only), the hunt and the Lock with KMS-proven claims (a cold player's proof says `false` and is refused), crews (points,
+  turf bonus, captain-only treasury, capped payout), sealed-bid auctions (forged seat rejected, losers refunded, a bluff
+  bid becomes 0, unsold relics go home), and an HCU budget check on every FHE-heavy call.
 
 ## On-chain, gasless, no wallet
 
@@ -243,8 +291,12 @@ in-browser key, and calls `userDecrypt`. Wager pots and loot rolls are decrypted
 | `BloodToken` — cBLOOD, ERC-7984 confidential token | [`0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3`](https://sepolia.etherscan.io/address/0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3) |
 | `BloodlockVault` — encrypted rewards + sealed wagers | [`0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a`](https://sepolia.etherscan.io/address/0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a) |
 | `BloodlockLobby` — names, presence, challenges | [`0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3`](https://sepolia.etherscan.io/address/0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3) |
+| `BloodlockWorld` — AFTER DARK: keys, sealed caches, hunt, Lock, relics | [`0xd40FC9b558CB019595095aD300a569DF0DF8CEeD`](https://sepolia.etherscan.io/address/0xd40FC9b558CB019595095aD300a569DF0DF8CEeD) |
+| `WorldRules` / `WorldSeal` — the district's FHE libraries | [`0xB498a96F02f9Ec1df55E51b7470beBEd8977E1E4`](https://sepolia.etherscan.io/address/0xB498a96F02f9Ec1df55E51b7470beBEd8977E1E4) / [`0xBc498059C932dFF0Fec2a6C6fFab7A1C3084dAc6`](https://sepolia.etherscan.io/address/0xBc498059C932dFF0Fec2a6C6fFab7A1C3084dAc6) |
+| `BloodlockCrews` — crews, turf, encrypted treasuries | [`0xd16AF9189eDd090AC393CDF42fF43623A15f4aB1`](https://sepolia.etherscan.io/address/0xd16AF9189eDd090AC393CDF42fF43623A15f4aB1) |
+| `BloodlockAuction` — sealed-bid relic auctions | [`0x02647CE40F40bE5aFDEE26cD42BBD9145Ccb1704`](https://sepolia.etherscan.io/address/0x02647CE40F40bE5aFDEE26cD42BBD9145Ccb1704) |
 
-All eight contracts are source-verified on Etherscan and Sourcify.
+All thirteen contracts are source-verified on Etherscan (the first eight on Sourcify too).
 
 Ladder and Versus inherit `BloodlockCore` and DELEGATECALL into the `BloodlockRules` library, which holds every
 FHE operation once. Sepolia charges ~1,870 gas per byte of deployed code with a 16.7M gas cap per transaction, so
