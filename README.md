@@ -41,13 +41,21 @@ zama/
   Each fighter gets **3 Commits per match**: they are the big, encrypted swings.
 * **Solo Ladder.** 8 floors. Each floor is a best-of-3 against a smarter boss. One loss ends the run (permadeath).
 * **Versus.** 1v1 online. Create a room and share the 5-letter code or the invite link, or **challenge a player
-  straight from the leaderboard**: the challenge and the answer are on-chain events (`BloodlockLobby`), so the other
-  player's game pops it up wherever they are. The fight itself runs peer-to-peer (WebRTC), with no game server.
+  straight from the leaderboard**: one tap sends the challenge on-chain (`BloodlockLobby`), with no code to pass
+  around. It waits in the rival's inbox for up to a day, so they get it the next time they open the game, even if they
+  were offline. The **CHALLENGES** screen lists incoming and sent challenges (accept, decline, enter the room, cancel).
+  Both players get an alert: "you have been challenged", then "they accepted". Whoever reaches the room first opens
+  it and the other joins, in either order. The fight itself runs peer-to-peer (WebRTC), with no game server.
 * **cBLOOD, a confidential token (ERC-7984).** Every fighter gets a starter purse of 100. A Ranked win pays a base
   reward plus a bonus rolled with on-chain encrypted randomness. In Versus you can put up a **sealed wager**: each
   player stakes an encrypted amount, neither ever learns the other's stake, and the winner takes twice the smaller one.
   Balances are encrypted on-chain; only the owner can decrypt theirs (tap the purse in the top bar).
 * **Everything is on-chain.** Training, Practice and Ranked all run every Hidden Style, Commit, round and move through Sepolia, gas sponsored. Practice is unranked (`startPractice`, `createPvp(…, ranked = false)`): same FHE rules and reveal, but it never touches ladder progress, W/L or the leaderboard. Ranked counts.
+* **Two arenas.** *The Pit*, a ruined sanctum on a lava lake, and *Rust Market*, a Lagos night market after the
+  rain: wet asphalt, rusted roofs, a danfo, string lights, neon, drizzle. Ladder floors alternate between them, and a
+  duel picks one from its room code. Both are fully procedural (no image downloads).
+* **Finishers.** The match-winning KO plays a short directed camera sequence, one per fighter (LAST STOP, SEALED SHUT,
+  ERUPTION, DRY SEASON).
 * **Onboarding + Training.** A first-visit walkthrough creates your fighter account. Then a training room checks off every control, from walking to sealing a counter.
 
 ## Zama FHEVM integration

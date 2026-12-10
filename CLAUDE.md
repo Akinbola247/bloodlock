@@ -64,6 +64,17 @@ Studio brand (intro ident, footer): **BLOOD SHOT STUDIO** — not "Akinbola247" 
   Versus sealed wager `stake` (operator + stake in one gasless batch) / `settle` (winner own + min, pot 2·min; only
   ONE client settles: the winner, or side 0 on a draw; the other reads the `Settled` event). `BloodlockLobby`: names,
   presence pings, on-chain challenges (leaderboard CHALLENGE button → inbox poll every 10 s → ACCEPT opens the room).
+- **Challenges (10 Dec, v2)** — leaderboard CHALLENGE sends `BloodlockLobby.challenge` at once (no code screen) and
+  stores a `Duel` in localStorage (`bloodlock.duels`, 24 h TTL). `pollInbox` (every 10 s) scans `Challenged` to me
+  (from `bloodlock.inbox.<addr>`, max 7200 blocks back) and `Answered` for mine; `notifyDuels` alerts once per event.
+  The CHALLENGES screen (`#scr-duels`, bell in the top bar) lists INCOMING / SENT. Both sides meet with
+  `Room.meet(code)`: claim the peer ID, or join if it is taken. Test fighters (ALPHA_/BRAVO_/T3ST_… names) are hidden
+  from the leaderboard; `localStorage bloodlock.showtest = 1` shows them (QA only).
+- **Arenas** — `stage.useArena("pit" | "market")` caches both sets and their env bakes; both have the same point-light
+  count per power level (2, or 0 on low power), so a swap never recompiles. Ladder floors 1, 4, 6 (0-based) are Rust
+  Market; a duel picks by room code; training and menus use the Pit (results stay in the fought arena). `?arena=` forces one.
+- **Finisher cameras** — `Match.finisherCam` on the match-winning KO: letterbox, slow motion, three shots (blow, a
+  per-fighter signature shot, crane-up hero shot during the taunt). `Match.shot` overrides `stage.frame`.
 - **Onboarding** — first visit (`localStorage bloodlock.onboarded`): welcome → fighter account (name + address,
   gas sponsored) → how a fight works → what goes on-chain → training. "How to play" can replay it.
 
@@ -335,12 +346,17 @@ Done
       powers + executions), AI jumps/anti-airs/sweeps, camera lifts for jumps; WebAudio rebuilt (compressor, generated
       reverb, layered hits, procedural menu/fight score), strike trails, shockwave rings, landing dust.
 
+- [x] 10 Dec (late) — **challenges inbox + rendezvous** (verified two browsers on Sepolia: sent → LATER → accept from
+      CHALLENGES → "accepted" alert → both meet in the room → fight → results), How to Play on one screen (desktop +
+      phones), results poster, slim touch training card, wager arrows fixed, options fixed, **Rust Market arena**,
+      **finisher cameras** (all 4 fighters verified).
+
 Next (in priority order)
 1. **Ranked versus between two browsers on production**, results reveal, leaderboard. Commit wait is ~35 s
    (option: keep the brawl running while a Commit settles).
 2. Watch the relayer balance (`GET /api/relay` shows it) and top up with Sepolia ETH when low.
 3. Per-fighter animation flavour (blade slashes for Nyxa/Harmattan, heavier Korran), victory pose, crouch.
-4. GRAPHICS PASS §8: Rust Market arena, weapon trails, shockwave, finisher cameras. Test the new front end on a
+4. GRAPHICS PASS §8: more arenas, blade trails per fighter, richer finishers (unique animations). Test the new front end on a
    real phone (landscape, fullscreen, on-screen pad feel) and a real controller.
 5. Docs for judges (architecture diagram, FHE flow, gasless flow, how to verify a match), demo video script, X post.
 6. Stretch: more fighters, cUSDT / ERC-7984 confidential wagers, spectator mode.
@@ -363,8 +379,10 @@ The Pit: flagstone dais with lava in the cracks (heartbeat pulse), rune circle, 
 gold padlock, the Lock gate with turning seal, braziers with shader fire + flicker lights + sparks, cloth banners
 (vertex wave), animated lava lake, steam cards, god rays, GPU embers, sky dome with clouds + blood moon,
 3 matte ridge layers. All procedural (zero image downloads). `?gfx=low|high` forces the quality path.
-Not done yet: Rust Market arena, colour LUTs (parametric grade instead), decals, weapon trails, shockwave,
-finisher cameras, animated VS screen, results poster. Mid-Android is unverified — test on a real phone.
+Rust Market (10 Dec): wet asphalt with glossy puddles + light streaks, stalls with corrugated rust roofs, tarps,
+umbrellas, instanced produce, danfo, festoon bulbs (instanced + one glow point cloud), power lines, facade atlas (one
+draw call for every building front), neon, drizzle (GPU line streaks), suya grill smoke + sparks.
+Not done yet: colour LUTs (parametric grade instead), blade trails per fighter. Mid-Android is unverified — test on a real phone.
 
 Kenny's words: **"the graphics must be so good"**. The reference is Mortal Kombat / Tekken presentation,
 not a tech demo. Every visual change should move toward this list, and nothing ships that looks cheap.
