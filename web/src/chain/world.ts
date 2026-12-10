@@ -132,7 +132,22 @@ export class WorldClient {
     return null;
   }
   private send(c: Contract, method: string, args: unknown[], label: string) {
-    return this.be.sendCalls([{ c, method, args }], label);
+    return this.exec([{ c, method, args }], label);
+  }
+  /**
+   * A sponsored batch. The relayer simulates it first, and right after the player's previous action that simulation
+   * can run on a node a block behind (keys just claimed look like NoKeys): refusals that lag can explain are retried.
+   */
+  private async exec(calls: { c: Contract; method: string; args: unknown[] }[], label: string): Promise<TransactionReceipt> {
+    for (let k = 1; ; k++) {
+      try {
+        return await this.be.sendCalls(calls, label);
+      } catch (e: any) {
+        const m = String(e?.shortMessage || e?.message || e);
+        if (k >= 4 || !/NoKeys|Stale|WrongState|NotWinner|NotYours|no data present/.test(m)) throw e;
+        await sleep(2500);
+      }
+    }
   }
   private decrypt(pairs: { handle: string; contractAddress: string }[]) {
     return this.econ.decrypt(pairs);
@@ -374,7 +389,7 @@ export class WorldClient {
     await this.econ.ensureStarter();
     const e = await fheEncrypt(this.addrs.auction, this.me, [amount], 64);
     const token = this.econ.token;
-    await this.be.sendCalls(
+    await this.exec(
       [
         { c: token, method: "setOperator", args: [this.addrs.auction, OPERATOR_UNTIL()] },
         { c: this.auction, method: "bid", args: [id, e.handles[0], e.proof] },
