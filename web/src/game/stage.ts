@@ -311,12 +311,33 @@ export class Stage {
 
   /** Compile every shader in the scene off the main thread (KHR_parallel_shader_compile) before it is needed. */
   async prewarm() {
+    // Compile for an off-screen target, as the game renders: the scene goes through the post stack's render
+    // target (linear output) and three.js keys programs on that. Compiling for the canvas (sRGB output) built a
+    // different variant, and the real one still compiled on the first fight frame (a ~1 s freeze on phones).
+    const prev = this.renderer.getRenderTarget();
     try {
-      await this.renderer.compileAsync(this.scene, this.camera);
+      this.renderer.setRenderTarget(this.warmTarget);
+      const ready = this.renderer.compileAsync(this.scene, this.camera); // compiles synchronously, then polls
+      this.renderer.setRenderTarget(prev);
+      await ready;
+      // upload every texture now (under the VS screen), not on the first frame that draws it
+      const seen = new Set<THREE.Texture>();
+      this.scene.traverse((o) => {
+        const mats = (o as THREE.Mesh).material;
+        if (!mats) return;
+        for (const m of Array.isArray(mats) ? mats : [mats]) {
+          const vals: unknown[] = Object.values(m);
+          const uni = (m as THREE.ShaderMaterial).uniforms;
+          if (uni) for (const u of Object.values(uni)) vals.push(u?.value);
+          for (const v of vals) if (v && (v as THREE.Texture).isTexture && !seen.has(v as THREE.Texture)) seen.add(v as THREE.Texture);
+        }
+      });
+      for (const t of seen) if (!(t as THREE.CubeTexture).isCubeTexture && t.image) this.renderer.initTexture(t);
     } catch {
-      /* compileAsync is an optimisation only */
+      this.renderer.setRenderTarget(prev); // compileAsync is an optimisation only
     }
   }
+  private warmTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
 
   /** Options → screen shake off sets this to 0 */
   shakeScale = 1;
