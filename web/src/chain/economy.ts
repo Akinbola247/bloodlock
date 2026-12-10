@@ -197,11 +197,11 @@ export class Economy {
     }));
   }
   /** answers to the challenges I sent since `fromBlock` */
-  async answers(fromBlock: number): Promise<{ to: string; accepted: boolean }[]> {
+  async answers(fromBlock: number): Promise<{ to: string; accepted: boolean; block: number }[]> {
     const head = (await this.acc.provider.getBlockNumber()) - 2; // a load-balanced node may be a block or two behind
     if (fromBlock > head) return [];
     const logs = await this.lobby.queryFilter(this.lobby.filters.Answered(this.acc.address), fromBlock, head);
-    return logs.map((l: any) => ({ to: l.args.to, accepted: l.args.accepted }));
+    return logs.map((l: any) => ({ to: l.args.to, accepted: l.args.accepted, block: l.blockNumber }));
   }
   /** everyone who has set a fighter name (the lobby's registry, from its deploy block) */
   async namedPlayers(): Promise<string[]> {

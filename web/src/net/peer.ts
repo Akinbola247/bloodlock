@@ -40,9 +40,9 @@ export class Room {
     return Array.from({ length: 5 }, () => abc[Math.floor(Math.random() * abc.length)]).join("");
   }
 
-  host(): Promise<string> {
+  host(code?: string): Promise<string> {
     this.isHost = true;
-    this.code = Room.newCode();
+    this.code = code ?? Room.newCode();
     return new Promise((res, rej) => {
       this.peer = new Peer(PREFIX + this.code);
       this.peer.on("open", () => res(this.code));
@@ -69,6 +69,42 @@ export class Room {
       });
       setTimeout(() => rej(new Error("Room not found or host offline")), 15000);
     });
+  }
+
+  /**
+   * Rendezvous for a challenge: both players use the room code from the on-chain challenge. Whoever arrives
+   * first claims it and hosts; the second finds it taken and joins. Retries until connected or `cancelled()`.
+   */
+  async meet(code: string, cancelled: () => boolean, status?: (waiting: boolean) => void): Promise<void> {
+    while (!cancelled()) {
+      try {
+        await this.host(code);
+        status?.(true);
+        await new Promise<void>((res, rej) => {
+          const t = setInterval(() => cancelled() && (clearInterval(t), rej(new Error("cancelled"))), 500);
+          this.waitForGuest().then(() => (clearInterval(t), res()));
+        });
+        return;
+      } catch (e: any) {
+        if (cancelled()) throw new Error("cancelled");
+        this.peer?.destroy();
+        if (e?.type !== "unavailable-id") {
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
+      }
+      // the code is taken: the rival is already there
+      try {
+        status?.(false);
+        await this.join(code);
+        return;
+      } catch {
+        this.peer?.destroy();
+        this.conn = undefined;
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+    throw new Error("cancelled");
   }
 
   /** a rival is on the line */
