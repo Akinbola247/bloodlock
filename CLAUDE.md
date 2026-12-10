@@ -386,6 +386,9 @@ Done
       digs (COLD), Lock guess (1/4), crew found + treasury decrypt, relic decrypt, list → second account bids → settle
       (KMS seat proof) → relic moved; street fight won → `claimFight` +2 keys; KMS claim path (cold flag → refused).
       Phone 844×390 touch: stick walk, USE, compact panels.
+      Real wins on production (no peeking, a solver on the encrypted answers): treasure found in 5 digs, claimed with the
+      KMS proof (+82, tx 0x4cc766ca…); Lock cracked (code 5 4 2 2, 11 guesses in total) and the pot claimed (+410, tx 0x17877be9…).
+      Fixed on the way: userDecrypt right after a new ACL grant is refused for a few seconds → `Economy.decrypt` retries.
 
 Next (in priority order)
 1. **Ranked versus between two browsers on production**, results reveal, leaderboard. Commit wait is ~35 s
