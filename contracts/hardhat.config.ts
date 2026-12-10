@@ -24,11 +24,11 @@ const config: HardhatUserConfig = {
   namedAccounts: {
     deployer: 0,
   },
+  // Etherscan API v2: one key for every chain
   etherscan: {
-    apiKey: {
-      sepolia: vars.get("ETHERSCAN_API_KEY", ""),
-    },
+    apiKey: vars.get("ETHERSCAN_API_KEY", ""),
   },
+  sourcify: { enabled: false }, // the plugin still calls the retired Sourcify v1 API
   gasReporter: {
     currency: "USD",
     enabled: process.env.REPORT_GAS ? true : false,

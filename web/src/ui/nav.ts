@@ -1,3 +1,4 @@
+import { ICON } from "./icons";
 /**
  * Arcade-style menu navigation: one focus cursor that moves between the visible controls of the top
  * layer with arrows / WASD / a gamepad D-pad, Enter / Space confirms, Esc / Backspace goes back.
@@ -288,8 +289,10 @@ function visible(el: HTMLElement) {
 
 /** the button glyph for a logical action on the current device */
 export function glyph(k: string, d: Device) {
-  const pad: Record<string, string> = { ok: "A", back: "B", x: "X", y: "Y", lr: "◀▶", ud: "▲▼", start: "☰", lb: "LB", rb: "RB" };
-  const kb: Record<string, string> = { ok: "ENTER", back: "ESC", x: "J", y: "K", lr: "← →", ud: "↑ ↓", start: "ESC", lb: "I", rb: "O" };
+  const lr = ICON.left + ICON.right,
+    ud = ICON.up + ICON.down;
+  const pad: Record<string, string> = { ok: "A", back: "B", x: "X", y: "Y", lr, ud, start: ICON.menu, lb: "LB", rb: "RB" };
+  const kb: Record<string, string> = { ok: "ENTER", back: "ESC", x: "J", y: "K", lr, ud, start: "ESC", lb: "I", rb: "O" };
   const t = d === "pad" ? pad[k] : kb[k];
   const cls = d === "pad" ? `g pad pad-${k}` : "g";
   return `<i class="${cls}">${t ?? k}</i>`;

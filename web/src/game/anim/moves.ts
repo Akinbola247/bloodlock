@@ -8,7 +8,8 @@ import { P, type Key, type Pose, Rig } from "./rig";
  *
  * Clip names are the keys the game plays: stance, idle, walk, jab, guard, heavy, kick, special,
  * hit, launch, ko, rise, taunt — plus the power moves cast, hurl, summon, stomp, rush, vanish, grab and
- * the Secret Commit power-up loop `charge`.
+ * the Secret Commit power-up loop `charge`, and the air game: jump, flip (front and back share it), land,
+ * airkick (flying side kick) and sweep.
  */
 
 // ------------------------------------------------------------------ the base fighting stance
@@ -556,6 +557,150 @@ function selectPose(): Key[] {
   ];
 }
 
+// ------------------------------------------------------------------ air game: jump, flips, flying kick, sweep
+// The arc and the somersault are driven by the game (Fighter.y / spin pivot); these clips only shape the body,
+// so a front flip and a back flip share the same tuck and every fighter keeps its own proportions.
+const LOAD = S({
+  hips: { pos: [0, -0.3, -0.02], rot: [16, -18, 0] },
+  spine: [20, 10, 0],
+  head: [12, 0, 0],
+  l: { dir: [-0.1, -0.5, 0.9], reach: 0.6, pole: [0.6, -0.4, -0.6] },
+  r: { dir: [0.3, -0.55, 0.8], reach: 0.6, pole: [-0.6, -0.4, -0.6] },
+  lf: { pos: [0.08, 0, 0.2], yaw: -6 },
+  rf: { pos: [-0.08, 0, -0.14], yaw: -30, heel: 10 },
+});
+const TAKEOFF = S({
+  hips: { pos: [0, 0.02, 0.02], rot: [-4, -12, 0] },
+  spine: [-6, 4, 0],
+  head: [-6, 0, 0],
+  shrug: [16, 16],
+  l: { dir: [-0.1, 0.9, 0.35], reach: 0.85, pole: [0.6, -0.2, -0.8] },
+  r: { dir: [0.1, 0.9, 0.35], reach: 0.85, pole: [-0.6, -0.2, -0.8] },
+  lf: { pos: [0.05, -0.02, 0.06], point: 1 },
+  rf: { pos: [-0.05, -0.02, -0.04], point: 1 },
+});
+const TUCK = S({
+  hips: { pos: [0, 0.06, 0], rot: [30, -6, 0] },
+  spine: [38, 4, 0],
+  head: [26, 0, 0],
+  look: 0.3,
+  shrug: [8, 8],
+  l: { dir: [-0.25, -0.45, 0.85], reach: 0.72, pole: [0.8, 0.2, -0.4] },
+  r: { dir: [0.25, -0.45, 0.85], reach: 0.72, pole: [-0.8, 0.2, -0.4] },
+  lf: { pos: [0.07, 0.56, 0.3], point: 0.7, pole: [0.1, 1, 0.6] },
+  rf: { pos: [-0.07, 0.52, 0.22], point: 0.7, pole: [-0.1, 1, 0.6] },
+});
+const DROP = S({
+  hips: { pos: [0, -0.02, 0], rot: [4, -20, 0] },
+  spine: [6, 8, 0],
+  l: { dir: [-0.6, 0.2, 0.8], reach: 0.8, pole: [0.6, -1, -0.2] },
+  r: { dir: [0.6, 0.15, 0.7], reach: 0.8, pole: [-0.6, -1, -0.2] },
+  lf: { pos: [0.05, 0.08, 0.2], point: 0.4 },
+  rf: { pos: [-0.06, 0.1, -0.14], point: 0.4 },
+});
+
+function jumpClip(): Key[] {
+  // straight up: load, spring, knees to the chest at the apex, legs reach for the floor
+  const apex = P(TUCK, { hips: { rot: [12, -20, 0] }, spine: [14, 10, 0], head: [8, 0, 0], look: 1, l: STANCE.l, r: STANCE.r, lf: { pos: [0.06, 0.4, 0.26] }, rf: { pos: [-0.07, 0.3, -0.04] } });
+  return [
+    { t: 0, pose: S() },
+    { t: 0.06, pose: LOAD, ease: "out" },
+    { t: 0.16, pose: TAKEOFF, ease: "snap" },
+    { t: 0.34, pose: apex, ease: "out" },
+    { t: 0.5, pose: P(apex, { lf: { pos: [0.06, 0.34, 0.24] } }), ease: "inOut" },
+    { t: 0.66, pose: DROP, ease: "in" },
+  ];
+}
+
+function flipClip(): Key[] {
+  // somersault body: arms throw up, tight tuck while the pivot rotates, open out and spot the landing
+  return [
+    { t: 0, pose: S() },
+    { t: 0.06, pose: LOAD, ease: "out" },
+    { t: 0.15, pose: TAKEOFF, ease: "snap" },
+    { t: 0.27, pose: TUCK, ease: "out" },
+    { t: 0.52, pose: P(TUCK, { spine: [42, 4, 0], lf: { pos: [0.07, 0.6, 0.32] }, rf: { pos: [-0.07, 0.56, 0.24] } }), ease: "inOut" },
+    { t: 0.68, pose: DROP, ease: "out" },
+    { t: 0.76, pose: DROP },
+  ];
+}
+
+function landClip(): Key[] {
+  // absorb the drop: knees give, hands out for balance, back into stance
+  const absorb = S({
+    hips: { pos: [0, -0.36, -0.02], rot: [20, -22, 0] },
+    spine: [22, 10, 0],
+    head: [10, 0, 0],
+    l: { dir: [-0.7, -0.1, 0.7], reach: 0.75, pole: [0.6, -1, -0.2] },
+    r: { dir: [0.7, -0.15, 0.6], reach: 0.75, pole: [-0.6, -1, -0.2] },
+    lf: { pos: [0.07, 0, 0.28], yaw: -10 },
+    rf: { pos: [-0.08, 0.02, -0.24], yaw: -40, heel: 14 },
+  });
+  return [
+    { t: 0, pose: DROP },
+    { t: 0.07, pose: absorb, ease: "out" },
+    { t: 0.26, pose: S(), ease: "inOut" },
+  ];
+}
+
+function airKick(): Key[] {
+  // flying side kick: chamber the rear leg, drive it out heel-first, the lead leg tucked under
+  const chamber = S({
+    hips: { pos: [0, 0.04, 0], rot: [-6, 40, 0] },
+    spine: [-2, -20, 0],
+    l: { dir: [-0.1, 0.45, 1], reach: 0.55, pole: [0.5, -1, -0.2] },
+    r: { dir: [0.5, 0.3, 0.9], reach: 0.5, pole: [-0.6, -1, -0.2] },
+    lf: { pos: [0.06, 0.5, 0.2], point: 0.8, pole: [0.2, 1, 0.6] },
+    rf: { pos: [-0.04, 0.62, 0.3], point: 0.8, pole: [0.3, 0.6, 1] },
+  });
+  const ext = S({
+    hips: { pos: [0, 0.06, 0.08], rot: [-16, 72, 8] },
+    spine: [-8, -36, 4],
+    head: [8, 0, 0],
+    l: { dir: [-0.3, 0.35, 1], reach: 0.6, pole: [0.5, -1, -0.2] },
+    r: { dir: [-0.2, -0.5, -0.7], reach: 0.9, pole: [-0.3, 0.2, 1] },
+    lf: { pos: [0.08, 0.5, 0.06], point: 0.8, pole: [0.2, 1, 0.6] },
+    rf: { pos: [0.08, 0.78, 1.05], point: 0.2, pole: [0.4, 1, 0.3] },
+  });
+  return [
+    { t: 0, pose: TUCK },
+    { t: 0.08, pose: chamber, ease: "out" },
+    { t: 0.16, pose: ext, ease: "snap" },
+    { t: 0.36, pose: P(ext, { rf: { pos: [0.08, 0.74, 1.02] } }) },
+    { t: 0.5, pose: DROP, ease: "inOut" },
+  ];
+}
+
+function sweep(): Key[] {
+  // low spinning leg sweep: drop onto the lead leg, the rear leg scythes along the floor
+  const drop = S({
+    hips: { pos: [0, -0.52, -0.02], rot: [24, 10, 0] },
+    spine: [26, -10, 0],
+    head: [18, 0, 0],
+    l: { dir: [-0.2, -0.9, 0.4], reach: 0.8, pole: [0.6, 0, -1] },
+    r: { dir: [0.4, -0.6, 0.6], reach: 0.6, pole: [-0.6, -0.4, -0.6] },
+    lf: { pos: [0.14, 0, 0.18], yaw: 20, pole: [0.4, 0.2, 1] },
+    rf: { pos: [-0.25, 0.02, -0.25], yaw: -60, point: 0.4, pole: [-0.6, 0.4, 0.4] },
+  });
+  const scythe = S({
+    hips: { pos: [0, -0.56, 0.02], rot: [26, 70, 6] },
+    spine: [24, -30, 0],
+    head: [14, 0, 0],
+    l: { dir: [0.2, -0.95, 0.2], reach: 0.82, pole: [0.6, 0, -1] },
+    r: { dir: [0.5, -0.3, 0.7], reach: 0.55, pole: [-0.6, -0.6, -0.4] },
+    lf: { pos: [0.14, 0, 0.16], yaw: 70, pole: [0.6, 0.2, 1] },
+    rf: { pos: [0.1, 0.06, 1.1], yaw: 40, point: 0.9, pole: [0.2, 1, 0.2] },
+  });
+  return [
+    { t: 0, pose: S() },
+    { t: 0.12, pose: drop, ease: "out" },
+    { t: 0.26, pose: scythe, ease: "snap" },
+    { t: 0.38, pose: P(scythe, { rf: { pos: [0.2, 0.06, 0.95] } }) },
+    { t: 0.52, pose: drop, ease: "inOut" },
+    { t: 0.72, pose: S(), ease: "inOut" },
+  ];
+}
+
 /** Build every clip for one fighter. `walkSpeed` is in model units per second (keeps feet from skating). */
 export function buildMoves(model: THREE.Object3D, walkSpeed: number) {
   const rig = new Rig(model);
@@ -583,6 +728,11 @@ export function buildMoves(model: THREE.Object3D, walkSpeed: number) {
     ["grab", grab()],
     ["charge", chargeLoop()],
     ["select", selectPose()],
+    ["jump", jumpClip()],
+    ["flip", flipClip()],
+    ["land", landClip()],
+    ["airkick", airKick()],
+    ["sweep", sweep()],
   ];
   return { rig, clips: new Map(defs.map(([n, k]) => [n, rig.clip(n, k)])) };
 }

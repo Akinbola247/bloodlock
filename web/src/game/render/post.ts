@@ -178,6 +178,13 @@ export class Post {
     // the pass sizes its mip chain from what setSize gives it: hand it a reduced resolution
     const bloomSetSize = this.bloom.setSize.bind(this.bloom);
     this.bloom.setSize = (w: number, h: number) => bloomSetSize(Math.max(64, Math.round(w * this.bloomScale)), Math.max(64, Math.round(h * this.bloomScale)));
+    // clamp what feeds the bloom: a stack of additive sparks is a near-infinite HDR point, and the blur's
+    // truncated separable kernel then draws it as a glowing square
+    const hp = (this.bloom as any).materialHighPassFilter as THREE.ShaderMaterial;
+    hp.fragmentShader = hp.fragmentShader.replace("gl_FragColor = mix( outputColor, texel, alpha );", "gl_FragColor = mix( outputColor, texel, alpha ); gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( 1.6 ) );");
+    hp.needsUpdate = true;
+    // the two coarsest mips are a texel per ~100 screen px at low tiers: a small burst there reads as a box
+    (this.bloom as any).compositeMaterial.uniforms.bloomFactors.value = [1.0, 0.8, 0.36, 0.12, 0.04];
     this.composer.addPass(this.bloom);
     this.final = new ShaderPass(FinalShader);
     this.u = this.final.uniforms as unknown as typeof FinalShader.uniforms;

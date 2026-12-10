@@ -277,8 +277,10 @@ let glowTex: THREE.Texture | undefined;
 const blob = () => (blobTex ??= radial(128, [[0, "rgba(255,255,255,0.95)"], [0.35, "rgba(255,255,255,0.6)"], [0.7, "rgba(255,255,255,0.15)"], [1, "rgba(255,255,255,0)"]]));
 const glow = () => (glowTex ??= radial(128, [[0, "rgba(255,255,255,0.0)"], [0.45, "rgba(255,255,255,0.35)"], [0.62, "rgba(255,255,255,0.9)"], [0.7, "rgba(255,255,255,0.3)"], [1, "rgba(255,255,255,0)"]]));
 
-export type AttackKind = "light" | "heavy" | "kick" | "upper" | "p1" | "p2";
-export type FState = "idle" | "walk" | "attack" | "block" | "hit" | "ko" | "victory" | "clash" | "intro";
+export type AttackKind = "light" | "heavy" | "kick" | "upper" | "air" | "sweep" | "p1" | "p2";
+/** the three ways off the floor: straight up, somersault forward, somersault backward */
+export type AirKind = "jump" | "front" | "back";
+export type FState = "idle" | "walk" | "attack" | "block" | "hit" | "ko" | "victory" | "clash" | "intro" | "air" | "land";
 
 export interface AttackSpec {
   clip: string;
@@ -290,6 +292,10 @@ export interface AttackSpec {
   push: number;
   stun: number; // seconds the defender is stunned
   launch?: boolean; // knocks the defender off its feet
+  /** hits a fighter in the air (anti-air); ground attacks pass under a jump */
+  air?: boolean;
+  /** low: passes under nothing, but whiffs on anyone off the floor */
+  low?: boolean;
 }
 
 /** anything that can land on a fighter: a melee attack, a power, a Secret Commit execution */
@@ -302,13 +308,21 @@ export interface HitSpec {
   chip?: number;
 }
 
-export const ATTACKS: Record<"light" | "heavy" | "kick" | "upper", AttackSpec> = {
+export const ATTACKS: Record<"light" | "heavy" | "kick" | "upper" | "air" | "sweep", AttackSpec> = {
   // clips are authored in real time (see anim/moves.ts): jab 0.30 s, cross 0.55 s, roundhouse 0.62 s, uppercut 0.85 s
   light: { clip: "jab", speed: 1, dmg: 4, range: 1.25, active: [0.2, 0.5], cancel: 0.45, push: 0.15, stun: 0.28 },
   heavy: { clip: "heavy", speed: 1, dmg: 8, range: 1.45, active: [0.3, 0.56], cancel: 0.62, push: 0.5, stun: 0.5 },
   kick: { clip: "kick", speed: 1, dmg: 7, range: 1.6, active: [0.32, 0.56], cancel: 0.7, push: 0.35, stun: 0.4 },
-  upper: { clip: "special", speed: 1, dmg: 10, range: 1.35, active: [0.3, 0.55], cancel: 0.9, push: 0.9, stun: 0.9, launch: true },
+  upper: { clip: "special", speed: 1, dmg: 10, range: 1.35, active: [0.3, 0.55], cancel: 0.9, push: 0.9, stun: 0.9, launch: true, air: true },
+  // flying side kick from a jump or a flip; sweep = kick while holding block, knocks down, whiffs on a jump
+  air: { clip: "airkick", speed: 1, dmg: 8, range: 1.55, active: [0.25, 0.75], cancel: 1, push: 0.7, stun: 0.5, air: true },
+  sweep: { clip: "sweep", speed: 1, dmg: 6, range: 1.6, active: [0.33, 0.56], cancel: 0.95, push: 0.4, stun: 0.8, launch: true, low: true },
 };
+/** air physics (m, s) */
+const GRAVITY = 22;
+const AIR: Record<AirKind, { vy: number; vx: number }> = { jump: { vy: 6.4, vx: 0 }, front: { vy: 7.2, vx: 3.3 }, back: { vy: 7, vx: -2.9 } };
+/** which fist or foot lands each strike (orthodox: left leads, right is the power side) */
+const LIMB: Record<keyof typeof ATTACKS, string> = { light: "LeftHand", heavy: "RightHand", upper: "RightHand", kick: "RightFoot", air: "RightFoot", sweep: "RightFoot" };
 export const isPower = (k?: AttackKind): k is "p1" | "p2" => k === "p1" || k === "p2";
 
 const loader = new GLTFLoader();
@@ -382,6 +396,26 @@ export class Fighter {
   /** the strike after a phase step hits harder */
   phaseBonus = false;
   marker!: THREE.Mesh;
+  /** height of the feet above the floor, and the arc that drives it */
+  y = 0;
+  vy = 0;
+  vx = 0;
+  airborne = false;
+  air: AirKind = "jump";
+  airT = 0;
+  /** one air attack per jump */
+  airAttacked = false;
+  /** somersault angle (rad, + = forward), applied to a pivot at the body's centre */
+  spinA = 0;
+  /** the remote fighter in PvP: position, height and spin come over the wire */
+  remote = false;
+  /** fired when the feet touch down (dust, sound) */
+  onLand?: (f: Fighter, hard: boolean) => void;
+  spin = new THREE.Group();
+  /** skeleton by short name (RightHand, LeftFoot…), for trails and effects */
+  bones = new Map<string, THREE.Object3D>();
+  private pivotH = 0.9;
+  private shadow!: THREE.Mesh;
   /** false for menu previews that spin freely */
   autoFace = true;
 
@@ -404,7 +438,17 @@ export class Fighter {
         }
       }
     });
-    this.root.add(this.model);
+    this.model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) this.bones.set(o.name.replace(/^mixamorig:?/, ""), o);
+    });
+    // somersaults turn the body about its centre, not its feet
+    this.model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.model);
+    this.pivotH = Number.isFinite(box.max.y) ? Math.max(0.5, (box.max.y + Math.max(0, box.min.y)) * 0.5) : 0.9;
+    this.spin.position.y = this.pivotH;
+    this.model.position.y = -this.pivotH;
+    this.spin.add(this.model);
+    this.root.add(this.spin);
     // soft contact shadow (grounds the fighter even where the shadow map is soft or disabled)
     const shadow = new THREE.Mesh(
       new THREE.PlaneGeometry(1.5 * this.def.scale, 1.5 * this.def.scale),
@@ -414,6 +458,7 @@ export class Fighter {
     shadow.position.y = 0.012;
     shadow.renderOrder = 1;
     this.root.add(shadow);
+    this.shadow = shadow;
     // accent ground ring (additive glow; pulses when the super meter is full)
     this.marker = new THREE.Mesh(
       new THREE.PlaneGeometry(1.5, 1.5),
@@ -466,6 +511,7 @@ export class Fighter {
     this.attack = kind;
     this.hitDone = false;
     this.released = false;
+    if (kind === "air") this.airAttacked = true;
     if (isPower(kind)) {
       const p = this.power(kind);
       this.cooldown[kind] = p.cooldown;
@@ -478,12 +524,57 @@ export class Fighter {
   }
 
   canUse(kind: AttackKind) {
+    if (this.airborne) return kind === "air" && !this.airAttacked;
+    if (kind === "air") return false;
     return !isPower(kind) || this.cooldown[kind] <= 0;
+  }
+
+  /** leave the floor: dir is the stick (-1 / 0 / +1 in world x); toward the rival = front flip, away = back flip */
+  jump(dir: number) {
+    if (this.airborne || !(this.state === "idle" || this.state === "walk" || this.state === "block")) return false;
+    const fwd = dir === 0 ? 0 : Math.sign(dir) === this.facing ? 1 : -1;
+    this.air = fwd > 0 ? "front" : fwd < 0 ? "back" : "jump";
+    const a = AIR[this.air];
+    this.vy = a.vy;
+    this.vx = a.vx * this.facing;
+    this.airborne = true;
+    this.airAttacked = false;
+    this.airT = 0;
+    this.spinA = 0;
+    this.blocking = false;
+    this.attack = undefined;
+    this.queued = undefined;
+    this.play(this.air === "jump" ? "jump" : "flip", 0.05, 1);
+    this.setState("air");
+    return true;
+  }
+
+  /** snap back onto the floor (round start, Secret Commit cinematics) */
+  ground() {
+    this.y = this.vy = this.vx = 0;
+    this.airborne = false;
+    this.spinA = 0;
+    this.applyAir();
+    if (this.state === "air" || this.state === "land") this.toIdle();
+  }
+
+  private applyAir() {
+    this.spin.position.y = this.pivotH + this.y;
+    this.spin.rotation.x = this.spinA;
+    if (this.shadow) {
+      const k = Math.max(0.35, 1 - this.y * 0.35);
+      this.shadow.scale.setScalar(k);
+      (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.75 * k;
+    }
   }
 
   /** input-driven: returns true if the attack started (or got buffered into a combo) */
   tryAttack(kind: AttackKind) {
     if (!this.canUse(kind)) return false;
+    if (this.state === "air" && kind === "air") {
+      this.startAttack(kind);
+      return true;
+    }
     if (this.state === "idle" || this.state === "walk" || this.state === "block") {
       this.combo = 0;
       this.startAttack(kind);
@@ -507,7 +598,7 @@ export class Fighter {
   takeHit(spec: HitSpec, fromX: number, power: number, unblockable = false) {
     if (this.state === "ko" || this.vanished) return { blocked: false, dmg: 0, crushed: false };
     const facingAttacker = Math.sign(fromX - this.x) === this.facing;
-    const blocked = !unblockable && this.blocking && facingAttacker && this.state !== "attack";
+    const blocked = !unblockable && !this.airborne && this.blocking && facingAttacker && this.state !== "attack";
     let crushed = false;
     let dmg: number;
     if (blocked) {
@@ -525,7 +616,12 @@ export class Fighter {
       this.queued = undefined;
       this.blocking = false;
       this.stun = crushed ? 1.1 : spec.stun;
-      if (spec.launch && !crushed) this.play("launch", 0.04, 1.15);
+      if (this.airborne) {
+        // knocked out of the air: the somersault breaks, the fighter tumbles back down
+        this.vy = Math.max(this.vy, spec.launch ? 4.5 : 1.5);
+        this.vx = Math.sign(this.x - fromX || -this.facing) * 1.6;
+        this.play("launch", 0.04, 1.15);
+      } else if (spec.launch && !crushed) this.play("launch", 0.04, 1.15);
       else this.play("hit", 0.04, crushed ? 0.8 : 1.4);
       this.setState("hit");
       this.meter = Math.min(100, this.meter + 5);
@@ -535,6 +631,13 @@ export class Fighter {
 
   private onFinished(a: THREE.AnimationAction) {
     if (a !== this.current) return;
+    if (this.state === "attack" && this.airborne) {
+      // the flying kick is spent: hold the pose and fall
+      this.attack = undefined;
+      this.queued = undefined;
+      this.setState("air");
+      return;
+    }
     if (this.state === "attack") {
       if (this.queued) {
         const q = this.queued;
@@ -551,6 +654,15 @@ export class Fighter {
     this.phaseBonus = false;
     this.play("stance", 0.18);
     this.setState("idle");
+  }
+
+  /** the striking limb while a melee attack is around its active window (drives the trail) */
+  strikingLimb(): THREE.Object3D | null {
+    if (this.state !== "attack" || !this.attack || isPower(this.attack)) return null;
+    const spec = ATTACKS[this.attack];
+    const p = this.stateT / Math.max(0.01, this.attackDur);
+    if (p < spec.active[0] - 0.12 || p > spec.active[1] + 0.04) return null;
+    return this.bones.get(LIMB[this.attack]) ?? null;
   }
 
   /** where the active melee hitbox reaches this frame, if live */
@@ -578,17 +690,62 @@ export class Fighter {
     if (!this.blocking && this.state !== "hit") this.guard = Math.min(100, this.guard + dt * 14);
     if (this.state === "hit") {
       this.stun -= dt;
-      if (this.stun <= 0) this.toIdle();
+      if (this.stun <= 0 && !this.airborne) this.toIdle();
     }
-    if (this.state === "attack" && this.stateT > this.attackDur + 0.05) this.onFinished(this.current!);
+    if (this.state === "attack" && this.stateT > this.attackDur + 0.05 && !this.airborne) this.onFinished(this.current!);
+    if (this.state === "land" && this.stateT > 0.16) this.toIdle();
+    if (this.airborne && !this.remote) this.fly(dt);
     this.mixer.update(dt);
     this.root.position.x = this.x;
     if (this.autoFace) {
       // 2D-fighter presentation: always side-on with the chest toward the camera; facing left is a mirror
       this.root.rotation.y = Math.PI / 2;
       this.model.scale.set(this.def.scale, this.def.scale, this.def.scale * (this.facing >= 0 ? 1 : -1));
+      this.spin.rotation.x = this.spinA * (this.facing >= 0 ? 1 : -1);
     }
     (this.marker.material as THREE.MeshBasicMaterial).opacity = this.vanished ? 0 : 0.14 + (this.meter >= 100 ? 0.45 + Math.sin(performance.now() / 120) * 0.2 : 0);
+  }
+
+  private fly(dt: number) {
+    this.airT += dt;
+    this.vy -= GRAVITY * dt;
+    this.y += this.vy * dt;
+    this.x += this.vx * dt;
+    if (this.air !== "jump" && this.state === "air") {
+      // the somersault completes a little before touchdown so the landing is upright
+      const T = (2 * AIR[this.air].vy) / GRAVITY;
+      const k = Math.min(1, Math.max(0, (this.airT - 0.06) / (T * 0.8 - 0.06)));
+      this.spinA = (this.air === "front" ? 1 : -1) * k * k * (3 - 2 * k) * Math.PI * 2;
+    } else {
+      // a kick or a hit mid-flip: unwind to the nearest upright
+      const target = Math.round(this.spinA / (Math.PI * 2)) * Math.PI * 2;
+      this.spinA += (target - this.spinA) * Math.min(1, dt * 16);
+    }
+    if (this.y <= 0 && this.vy < 0) {
+      const hard = this.vy < -7;
+      this.y = this.vy = this.vx = 0;
+      this.airborne = false;
+      this.spinA = 0;
+      if (this.state === "air" || this.state === "attack") {
+        this.attack = undefined;
+        this.queued = undefined;
+        this.play("land", 0.05, 1);
+        this.setState("land");
+      }
+      this.onLand?.(this, hard);
+    }
+    this.applyAir();
+  }
+
+  /** PvP: the rival's arc as reported over the wire */
+  setRemoteAir(y: number, spin: number, dt: number) {
+    const was = this.y > 0.02;
+    this.y += (y - this.y) * Math.min(1, dt * 16);
+    if (Math.abs(spin - this.spinA) > Math.PI) this.spinA = spin;
+    else this.spinA += (spin - this.spinA) * Math.min(1, dt * 16);
+    if (y <= 0 && this.y < 0.03) this.y = 0;
+    if (was && this.y === 0) this.onLand?.(this, false);
+    this.applyAir();
   }
 
   dispose(scene: THREE.Scene) {

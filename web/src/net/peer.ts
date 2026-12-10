@@ -4,10 +4,10 @@ import Peer, { type DataConnection } from "peerjs";
  *  No game server: each player is authoritative over their own fighter; hits are reported by the
  *  attacker and applied by the defender. The decisive Clashes are settled by the contract. */
 export type NetMsg =
-  | { t: "hello"; fighter: number; address?: string; ranked: boolean; name?: string }
+  | { t: "hello"; fighter: number; address?: string; ranked: boolean; name?: string; wager?: boolean }
   | { t: "match"; matchId: string }
   | { t: "ready" }
-  | { t: "state"; x: number; f: number; s: string; a?: string; g: number; m: number; b: boolean; hp: number; v?: boolean }
+  | { t: "state"; x: number; f: number; s: string; a?: string; g: number; m: number; b: boolean; hp: number; v?: boolean; y?: number; r?: number }
   /** attacker → defender: "I hit you with this" (the defender is authoritative over its own health) */
   | { t: "hit"; kind: string; dmg: number; stun: number; push: number; launch?: boolean; chip?: number; x: number; unblockable?: boolean }
   | { t: "hitAck"; blocked: boolean; dmg: number; guard: number; hp: number }
@@ -69,6 +69,11 @@ export class Room {
       });
       setTimeout(() => rej(new Error("Room not found or host offline")), 15000);
     });
+  }
+
+  /** a rival is on the line */
+  get connected() {
+    return !!this.conn?.open;
   }
 
   waitForGuest(): Promise<void> {

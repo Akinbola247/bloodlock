@@ -19,6 +19,17 @@ const ACCOUNT = new Interface(accountAbi);
  * transaction then lands second and runs out of gas. Unused gas is not charged: give every seal the heavy budget.
  */
 const SEAL_SELECTOR = new Interface(ladderAbi).getFunction("sealClash").selector;
+/** FHE-heavy calls: a floor in case the estimate ran on an RPC node that lags the delegation (unused gas is free) */
+const HEAVY = new Map(
+  [
+    ["function claimStarter()", 1_500_000n],
+    ["function claimReward(bool,uint256)", 2_500_000n],
+    ["function stake(uint256,bytes32,bytes)", 3_000_000n],
+    ["function settle(uint256)", 3_500_000n],
+  ].map(([sig, g]) => [new Interface([sig]).fragments[0].selector, g]),
+);
+/** every batch: the account's own signature check + call overhead */
+const MIN_GAS = 200_000n;
 const SEAL_GAS = 5_000_000n;
 // every custom error the game can raise, so a refused batch comes back with a readable reason
 const ERRORS = new Interface([...accountAbi, ...ladderAbi, ...versusAbi].filter((f) => f.type === "error"));
@@ -30,7 +41,7 @@ export function createRelayer(env = process.env) {
   const d = deployment[String(CHAIN_ID)] ?? {};
   const impl = getAddress(env.ACCOUNT_ADDRESS || d.account || "0x0000000000000000000000000000000000000000");
   const allowed = new Set(
-    [env.LADDER_ADDRESS || d.ladder, env.VERSUS_ADDRESS || d.versus, env.MOVELOG_ADDRESS || d.moveLog].filter(Boolean).map((a) => getAddress(a)),
+    [env.LADDER_ADDRESS || d.ladder, env.VERSUS_ADDRESS || d.versus, env.MOVELOG_ADDRESS || d.moveLog, d.token, d.vault, d.lobby].filter(Boolean).map((a) => getAddress(a)),
   );
   const provider = new JsonRpcProvider(env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com", CHAIN_ID, { staticNetwork: true, cacheTimeout: -1 }); // no response cache: delegation state must be fresh
   const wallet = new Wallet(key, provider);
@@ -125,8 +136,24 @@ export function createRelayer(env = process.env) {
     } catch (e) {
       return { status: 422, body: { error: reason(e) } };
     }
+    // a node that has not seen the delegation yet estimates a call to an empty account (~50k): ask again
+    for (let k = 0; !authorizationList && gas < 100_000n && k < 3; k++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        const g2 = await provider.estimateGas({ ...req, from: wallet.address });
+        if (g2 > gas) gas = g2;
+      } catch {
+        /* keep the first estimate */
+      }
+    }
     let gasLimit = (gas * 125n) / 100n + 25_000n;
-    if (calls.some((c) => String(c.data).slice(0, 10).toLowerCase() === SEAL_SELECTOR) && gasLimit < SEAL_GAS) gasLimit = SEAL_GAS;
+    if (gasLimit < MIN_GAS) gasLimit = MIN_GAS;
+    for (const c of calls) {
+      const sel = String(c.data).slice(0, 10).toLowerCase();
+      if (sel === SEAL_SELECTOR && gasLimit < SEAL_GAS) gasLimit = SEAL_GAS;
+      const floor = HEAVY.get(sel);
+      if (floor && gasLimit < floor) gasLimit = floor;
+    }
     if (gasLimit > MAX_GAS) return { status: 422, body: { error: "batch too large" } };
 
     // 4. send from the relayer key — one at a time, so every transaction gets the next nonce

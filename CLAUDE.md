@@ -25,7 +25,9 @@ Studio brand (intro ident, footer): **BLOOD SHOT STUDIO** — not "Akinbola247" 
 **Two layers** (redesigned 9 Dec 2026 — the old "Clash on Guard break / 20 s timer" is gone).
 
 - **Layer 1 — Brawl (real-time, off-chain, 60 fps).** Best of 3 rounds (max 5 if rounds are drawn), **120 s per round**,
-  KO or more HP at time wins a round. Jab J / cross K / kick L / uppercut U / block S, plus **two powers per fighter**
+  KO or more HP at time wins a round. Jab J / cross K / kick L / uppercut U / block S / sweep S+L / jump W (W+toward
+  front flip, W+away back flip, any strike in the air = flying kick; physics + spin pivot in `Fighter.fly`, ground
+  strikes pass under a jump, uppercut is anti-air, `powers.tryHit` shapes proj/ground/column), plus **two powers per fighter**
   (I / O, cooldowns): Ironhand fireball + Danfo Rush, Nyxa glyph bolt + Phase Step (teleport behind), Korran magma
   hammer throw + quake stomp, Harmattan red lightning (telegraphed) + dust-devil tornado. **Hits and powers take HP.**
   Blocking soaks into Guard; an empty Guard is crushed. Landing hits fills the meter.
@@ -41,8 +43,8 @@ Studio brand (intro ident, footer): **BLOOD SHOT STUDIO** — not "Akinbola247" 
   EIP-7702 and the BLOODLOCK relayer submits/pays (see §6). HUD shows a live tx feed.
 
 **Modes.**
-- **Training** — onboarding ends in a training room: a 10-step checklist (walk, jab, cross, kick, uppercut, block,
-  power 1, power 2, Secret Commit, counter) against a passive dummy (`AI.passive` + `AI.drill`).
+- **Training** — onboarding ends in a training room: an 11-step checklist (walk, jab, cross, kick, uppercut, flip,
+  block, power 1, power 2, Secret Commit, counter) against a passive dummy (`AI.passive` + `AI.drill`).
 - **Solo Ladder** — 8 floors (The Pit → THE LOCK), each a best-of-3. Boss = roster fighter `floor % 4`,
   HP `60 + 15·floor`. Boss Commit styles/bets come from **`FHE.randEuint8`** — nobody, including us, can know them.
   **Permadeath**: one lost match resets the run.
@@ -57,6 +59,11 @@ Studio brand (intro ident, footer): **BLOOD SHOT STUDIO** — not "Akinbola247" 
   localStorage) / `createPvp(fighter, false, …)` and never touches ladder floors, W/L or the leaderboard. Training =
   an unranked floor-0 practice match, closed with a background `forfeit` when you leave. A leftover unranked match is
   closed silently before the next one (`ChainBackend.clearStale`); a leftover Ranked one asks first (ends the run).
+- **Economy (v3)** — `BloodToken` cBLOOD (ERC-7984, OZ confidential-contracts 0.5.3): starter 100 via `claimStarter`,
+  purse decrypted with `userDecrypt`. `BloodlockVault`: Ranked winner `claimReward` = base + `FHE.randEuint64(16)`;
+  Versus sealed wager `stake` (operator + stake in one gasless batch) / `settle` (winner own + min, pot 2·min; only
+  ONE client settles: the winner, or side 0 on a draw; the other reads the `Settled` event). `BloodlockLobby`: names,
+  presence pings, on-chain challenges (leaderboard CHALLENGE button → inbox poll every 10 s → ACCEPT opens the room).
 - **Onboarding** — first visit (`localStorage bloodlock.onboarded`): welcome → fighter account (name + address,
   gas sponsored) → how a fight works → what goes on-chain → training. "How to play" can replay it.
 
@@ -97,6 +104,11 @@ zama/
 │   ├── contracts/BloodlockVersus.sol   1v1, both-sides reportRound, timeout claim, pvp W/L (~10.29 KB)
 │   ├── contracts/BloodlockMoveLog.sol  hash-chained brawl move batches + player registry (leaderboard)
 │   ├── contracts/BloodlockAccount.sol  EIP-7702 delegate: EIP-712 execute(calls, nonce, deadline, sig)
+│   ├── contracts/BloodToken.sol        cBLOOD, ERC-7984 confidential token (starter purse, vault-only mint)
+│   ├── contracts/BloodlockVault.sol    encrypted Ranked rewards (randEuint64) + sealed Versus wagers
+│   ├── contracts/BloodlockLobby.sol    names, presence, challenges (events)
+│   ├── test/Economy.ts                 7 economy/lobby tests (24 total with Bloodlock.ts)
+│   ├── deploy/deploy_v3.ts             tag v3: token, vault, lobby (+ minter), writes deployment.json
 │   ├── test/Bloodlock.ts               17 tests on the FHEVM mock (all passing, incl. gasless 7702 flow + Practice)
 │   ├── deploy/deploy.ts                deploys all 4, writes web/src/chain/deployment.json + ABIs
 │   └── hardhat.config.ts               viaIR + runs:1 (see gotchas), LOCAL_SOLC switch
@@ -131,7 +143,10 @@ zama/
 │   ├── src/ui/portraits.ts             renders tile portraits + tall VS hero shots offscreen (after the intro, off the critical path)
 │   ├── src/chain/backend.ts            ChainBackend: every mode on-chain (`ranked` flag), ethers v6 + relayer SDK, tx feed events
 │   ├── src/chain/aa.ts                 GaslessAccount: EIP-7702 authorization + EIP-712 batches → relayer
-│   ├── src/chain/fhe.ts                lazy-loads the self-hosted relayer SDK from public/relayer-sdk
+│   ├── src/chain/fhe.ts                talks to public/fhe-worker.js (relayer SDK in a Web Worker: encrypt, publicDecrypt, userDecrypt)
+│   ├── src/chain/economy.ts            Economy: purse, rewards, stakes/settle, lobby names/challenges/inbox
+│   ├── src/game/render/trail.ts        strike trail ribbon (fist/foot during an attack's active window)
+│   ├── src/ui/icons.ts                 inline SVG icon set (no emojis anywhere in the game)
 │   ├── src/chain/wallet.ts             connectGasless (default) or MetaMask
 │   ├── src/chain/rules.ts              plaintext mirror of the contract rules (Practice + UI)
 │   ├── src/chain/deployment.json       live Sepolia addresses
@@ -153,6 +168,12 @@ zama/
 | BloodlockVersus | `0x29945e362f42723D6668a3E2DB67F8a44C555A25` |
 | BloodlockMoveLog | `0xe7F96F453eE1103CE9120A639B2ED29139F8C3C8` |
 | BloodlockAccount (7702 delegate) | `0xB911f6524D9a31E81d1ae295010dbdA601A325e5` |
+| BloodToken (cBLOOD, ERC-7984) — v3, 10 Dec | `0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3` |
+| BloodlockVault — v3 | `0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a` |
+| BloodlockLobby — v3 (from block 12307890) | `0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3` |
+
+All 8 verified on Etherscan + Sourcify (10 Dec). Etherscan key via `npx hardhat vars set ETHERSCAN_API_KEY` (never
+commit it); the hardhat Sourcify plugin uses the retired v1 API, so it is disabled and v2 was called directly.
 
 Deployer **and relayer**: `0x6f5aB0EC5755b025978087D45F6c842B61eAD24A` (disposable test key held by Kenny; it was
 pasted in chat, so it is test-only forever). It lives only in git-ignored `web/relayer/.env` / host secrets —
@@ -174,7 +195,7 @@ never add Claude attribution anywhere). Logs: `npx vercel logs bloodlock.vercel.
 ```bash
 # contracts
 cd contracts && npm install
-npx hardhat test                       # 17 passing on the FHEVM mock
+npx hardhat test                       # 24 passing on the FHEVM mock
 npx hardhat vars set MNEMONIC          # only to redeploy
 npx hardhat deploy --network sepolia   # writes web/src/chain/deployment.json + ABIs
 
@@ -257,6 +278,15 @@ Commit panel: 1/2/3 or click, ↑/↓ bet, Enter.
   boss seal) as the second, which runs the FHE resolve. Both players seal at once, so the relayer's estimate can price
   the cheap path and the tx lands second → out of gas. The relayer gives every `sealClash` batch a 5M floor
   (unused gas is not charged).
+- **Relayer SDK runs in a Web Worker** (`public/fhe-worker.js`, `importScripts`). The UMD must be served as JS:
+  production served `.cjs` as `application/node` and `importScripts` refused it → renamed `relayer-sdk-umd.js`.
+- **Load-balanced RPC lag**: `getLogs` with `toBlock: latest` can hit a node behind the head ("invalid block range")
+  → always query explicit ranges ending at head−2. `estimateGas` on a lagging node under-prices (a name tx got 88k
+  and ran out) → the relayer re-estimates under 100k, has `MIN_GAS` 200k and `HEAVY` floors for claimStarter /
+  claimReward / stake / settle.
+- **Bloom boxes**: a stack of additive sparks is a huge HDR point and the UnrealBloomPass coarse mips (one texel
+  ≈ 100 px at low tiers) upsample it into a glowing square. Fixed in `post.ts`: high-pass clamped to 1.6 and
+  `bloomFactors` [1, .8, .36, .12, .04]. Keep new additive effects modest.
 - PeerJS: the guest says `hello` as soon as the channel opens, before the host listens → `Room` buffers
   hello/match/ready until `next()` consumes them.
 - Relayer E2E on a local chain: bundle `src/chain/aa.ts` with esbuild (`--define:import.meta.env=…`), run
@@ -295,6 +325,15 @@ Done
       fullscreen, replay intro/onboarding), rotate-to-landscape prompt, PWA manifest + icons. Keyboard, gamepad,
       mouse and touch all drive one focus cursor. Verified headless at 1280×720 and 844×390 (phone landscape,
       touch): full flow, gamepad (fake Gamepad API) nav + fight + pause, multi-touch stick + jab, stick-down block.
+
+- [x] 10 Dec — **v3 economy + social** (cBLOOD ERC-7984, vault rewards with FHE randomness, sealed wagers, lobby
+      challenges from the leaderboard, invite links), FHE in a Web Worker (no seal freeze), results screen right after
+      the KO, stale-match recovery (AlreadyInMatch), new Secret Commit panel + SVG icons (no emojis), chain feed with
+      Etherscan links, fullscreen fixes, disclaimer in app + README. Verified two-browser on Sepolia: challenge →
+      accept → both stakes sealed → forfeit → pot 20 to the winner (purses 110 / 90).
+- [x] 10 Dec — **air game + audio/VFX pass**: jump, front/back flip, flying kick, sweep (14 moves per fighter with
+      powers + executions), AI jumps/anti-airs/sweeps, camera lifts for jumps; WebAudio rebuilt (compressor, generated
+      reverb, layered hits, procedural menu/fight score), strike trails, shockwave rings, landing dust.
 
 Next (in priority order)
 1. **Ranked versus between two browsers on production**, results reveal, leaderboard. Commit wait is ~35 s

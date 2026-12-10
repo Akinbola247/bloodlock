@@ -5,7 +5,7 @@ import moveLogAbi from "./BloodlockMoveLog.abi.json";
 import deployment from "./deployment.json";
 import { MAX_RAGE } from "./rules";
 import { bossHp } from "../data/fighters";
-import { getFhe, toHex } from "./fhe";
+import { fheEncrypt, fhePublicDecrypt, toHex } from "./fhe";
 import { SEPOLIA_CHAIN_ID, type Account } from "./wallet";
 
 export type Stage = (msg: string) => void;
@@ -105,6 +105,8 @@ export class ChainBackend implements Backend {
   /** the last Secret Commit's on-chain verification, sent in the background: the contract accepts the next
    *  seal / round report only once it has landed */
   private settling: Promise<unknown> = Promise.resolve();
+  /** critical background sends (round reports): a new match waits for them */
+  private inflight = new Set<Promise<unknown>>();
   /** a finished training room being closed on-chain in the background */
   private closing: Promise<unknown> = Promise.resolve();
   private practiceFloor = Number(localStorage.getItem("bloodlock.practice.floor") || 0);
@@ -130,31 +132,40 @@ export class ChainBackend implements Backend {
   }
 
   private async enc(values: number[]) {
-    const fhe = await getFhe(this.acc.network);
-    const input = fhe.createEncryptedInput(await this.contract.getAddress(), this.acc.address);
-    for (const v of values) input.add8(v);
-    const r = await input.encrypt();
-    return { handles: r.handles.map(toHex), proof: toHex(r.inputProof) };
+    return fheEncrypt(await this.contract.getAddress(), this.acc.address, values);
   }
 
   /**
    * Send one contract call: through the gasless account + relayer (default), or the connected wallet.
    * Every step is reported to the HUD's chain feed.
    */
-  private async send(c: Contract, method: string, args: unknown[], label: string, stage?: Stage): Promise<TransactionReceipt> {
+  private send(c: Contract, method: string, args: unknown[], label: string, stage?: Stage): Promise<TransactionReceipt> {
+    return this.sendCalls([{ c, method, args }], label, stage);
+  }
+
+  /**
+   * One or more contract calls as ONE sponsored transaction (the 7702 account executes the batch atomically);
+   * with an injected wallet they go one by one. Every step is reported to the HUD's chain feed.
+   */
+  async sendCalls(calls: { c: Contract; method: string; args: unknown[] }[], label: string, stage?: Stage): Promise<TransactionReceipt> {
     const ev: TxEvent = { id: ++txSeq, label, state: "signing" };
     const emit = () => this.onTx?.({ ...ev });
     emit();
     try {
-      let hash: string;
+      let hash = "";
       let wait: () => Promise<TransactionReceipt | null>;
       if (this.acc.aa) {
         stage?.(`${label}: signing (gas sponsored)…`);
-        hash = await this.acc.aa.exec([{ to: await c.getAddress(), data: c.interface.encodeFunctionData(method, args) }]);
+        const batch = await Promise.all(calls.map(async ({ c, method, args }) => ({ to: await c.getAddress(), data: c.interface.encodeFunctionData(method, args) })));
+        hash = await this.acc.aa.exec(batch);
         wait = () => this.acc.aa!.wait(hash);
       } else {
         stage?.(`${label}: confirm in wallet…`);
-        const tx = await (c.connect(this.acc.signer) as any)[method](...args);
+        let tx: any;
+        for (const { c, method, args } of calls) {
+          tx = await (c.connect(this.acc.signer) as any)[method](...args);
+          if (calls.length > 1) await tx.wait();
+        }
         hash = tx.hash;
         wait = () => tx.wait();
       }
@@ -196,10 +207,29 @@ export class ChainBackend implements Backend {
 
   /** background send for the move log / round reports: never blocks the fight */
   private fire(c: Contract, method: string, args: unknown[], label: string, critical = false) {
-    return (critical ? this.sendRetry(c, method, args, label) : this.send(c, method, args, label)).then(
+    const p = (critical ? this.sendRetry(c, method, args, label) : this.send(c, method, args, label)).then(
       () => undefined,
       (e) => console.warn(label, e),
     );
+    if (critical) {
+      this.inflight.add(p);
+      void p.finally(() => this.inflight.delete(p));
+    }
+    return p;
+  }
+
+  /** round reports, a Commit verification or a training close still on their way: let them land (bounded) */
+  private async quiesce(ms = 90_000) {
+    await Promise.race([Promise.allSettled([...this.inflight, this.settling, this.closing]), sleep(ms)]);
+  }
+
+  /** a load-balanced RPC can lag a block behind a close: wait until the chain agrees the old match is gone */
+  private async untilNoActive(which: "ladder" | "versus", ms = 45_000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if ((await this.activeMatch(which).catch(() => "?")) === "0") return;
+      await sleep(2500);
+    }
   }
 
   async startLadder(fighter: number, style: number, stage: Stage): Promise<LadderStart> {
@@ -241,25 +271,57 @@ export class ChainBackend implements Backend {
    * one is only forfeited if `confirmRanked` agrees (it ends the run). Returns false if the player declined.
    */
   async clearStale(which: "ladder" | "versus", confirmRanked: (id: string) => boolean | Promise<boolean>, stage: Stage): Promise<boolean> {
-    await this.closing;
+    if (this.inflight.size) stage("Settling your last match on-chain…");
+    await this.quiesce();
     const id = await this.activeMatch(which);
     if (id === "0") return true;
     const c = which === "ladder" ? this.ladder : this.versus;
     const m = await c.matches(id);
-    if (m.ranked && !(await confirmRanked(id))) return false;
-    stage(m.ranked ? "Forfeiting the old match…" : "Closing your last practice match…");
+    const status = Number(m.status);
     const prev = this.contract;
     this.contract = c;
     try {
-      if (Number(m.status) === 1) await this.sendRetry(c, "cancelPvp", [id], "Close lobby", stage);
-      else await this.forfeit(id);
+      if (status === 1) {
+        stage("Closing your old lobby…");
+        await this.sendRetry(c, "cancelPvp", [id], "Close lobby", stage);
+      } else if (which === "versus" && (await this.tryClaim(id, m))) {
+        // the rival walked away from a duel you were waiting on: it counts as your win, not a forfeit
+      } else {
+        if (m.ranked && !(await confirmRanked(id))) return false;
+        stage(m.ranked ? "Forfeiting the old match…" : "Closing your last practice match…");
+        await this.forfeit(id);
+      }
     } catch (e) {
       // someone (the rival, a background close) may have finished it meanwhile — fine if it is gone
       if ((await this.activeMatch(which)) !== "0") throw e;
     } finally {
       this.contract = prev;
     }
+    await this.untilNoActive(which);
     return true;
+  }
+
+  /** run a match-opening call; if the chain still holds an old match of yours, close it and try once more */
+  private async recovering<T>(which: "ladder" | "versus", stage: Stage, fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e: any) {
+      if (!/AlreadyInMatch/.test(String(e?.shortMessage || e?.message || e))) throw e;
+      stage("An old match was still open — closing it…");
+      await this.clearStale(which, () => true, stage);
+      return fn();
+    }
+  }
+
+  /** Versus: if the rival let the seal / report timeout pass, claim the match instead of forfeiting it */
+  private async tryClaim(id: string, m: any) {
+    if (Number(m.status) !== 2 || !Number(m.deadline) || Date.now() / 1000 <= Number(m.deadline)) return false;
+    try {
+      await this.send(this.versus, "claimTimeout", [id], "Claim timeout win");
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** an unfinished ladder / training match of this player, as the chain records it (for resuming after a reload) */
@@ -289,8 +351,7 @@ export class ChainBackend implements Backend {
     const m = await c.matches(matchId);
     if (Number(m.status) !== 3) return;
     stage("Finishing the last Secret Commit (Zama KMS)…");
-    const fhe = await getFhe(this.acc.network);
-    const r: any = await retry(() => fhe.publicDecrypt([m.pendingOutcome, m.pendingDamage]), 8, 2500);
+    const r: any = await retry(() => fhePublicDecrypt([m.pendingOutcome, m.pendingDamage]), 8, 2500);
     await this.sendRetry(c, "resolveClash", [matchId, Number(r.clearValues[m.pendingOutcome]), Number(r.clearValues[m.pendingDamage]), r.decryptionProof], "Verify result", stage);
   }
 
@@ -298,7 +359,9 @@ export class ChainBackend implements Backend {
     this.useVersus();
     stage("Encrypting your Hidden Style…");
     const e = await this.enc([style]);
-    const rc = await this.sendRetry(this.versus, "createPvp", [fighter, this.ranked, e.handles[0], e.proof], this.ranked ? "Open lobby" : "Open practice lobby", stage);
+    const rc = await this.recovering("versus", stage, () =>
+      this.sendRetry(this.versus, "createPvp", [fighter, this.ranked, e.handles[0], e.proof], this.ranked ? "Open lobby" : "Open practice lobby", stage),
+    );
     return this.eventArg(rc, "MatchCreated", "matchId").toString();
   }
 
@@ -306,7 +369,7 @@ export class ChainBackend implements Backend {
     this.useVersus();
     stage("Encrypting your Hidden Style…");
     const e = await this.enc([style]);
-    await this.sendRetry(this.versus, "joinPvp", [matchId, fighter, e.handles[0], e.proof], "Join match", stage);
+    await this.recovering("versus", stage, () => this.sendRetry(this.versus, "joinPvp", [matchId, fighter, e.handles[0], e.proof], "Join match", stage));
   }
 
   async sealCommit(matchId: string, _mySide: 0 | 1, attacker: 0 | 1, move: number, bet: number, stage: Stage): Promise<CommitOutcome> {
@@ -323,7 +386,7 @@ export class ChainBackend implements Backend {
     let m = await c.matches(matchId);
     let waited = 0;
     while (Number(m.status) === 2 && Number(m.clashIndex) === idx) {
-      stage(`Sealed 🔒 waiting for your rival's seal… ${waited}s`);
+      stage(`Sealed. Waiting for your rival's seal… ${waited}s`);
       await sleep(3000);
       waited += 3;
       m = await c.matches(matchId);
@@ -331,8 +394,7 @@ export class ChainBackend implements Backend {
     if (Number(m.status) === 3) {
       const [h1, h2] = [m.pendingOutcome, m.pendingDamage];
       stage("Zama KMS decrypting the outcome (never the moves)…");
-      const fhe = await getFhe(this.acc.network);
-      const r: any = await retry(() => fhe.publicDecrypt([h1, h2]), 8, 2500);
+      const r: any = await retry(() => fhePublicDecrypt([h1, h2]), 8, 2500);
       const outcome = Number(r.clearValues[h1]);
       const damage = Number(r.clearValues[h2]);
       // The KMS-signed result is final: show it now and verify it on-chain in the background (the contract
@@ -390,8 +452,7 @@ export class ChainBackend implements Backend {
     const recs = await Promise.all(Array.from({ length: n }, (_, i) => this.contract.clashLog(matchId, i)));
     // one KMS request for every sealed move and bet of the match
     const hs: string[] = recs.flatMap((c: any) => [c.move1, c.bet1, c.move2, c.bet2]);
-    const fhe = await getFhe(this.acc.network);
-    const r: any = await retry(() => fhe.publicDecrypt(hs), 6, 3000);
+    const r: any = await retry(() => fhePublicDecrypt(hs), 6, 3000);
     const v = (h: string) => Number(r.clearValues[h]);
     return recs.map((c: any) => ({
       m1: v(c.move1),
@@ -444,18 +505,20 @@ export interface LeaderRow {
   losses: number;
 }
 
-export async function leaderboard(ladder: Contract, versus: Contract, moveLog: Contract): Promise<LeaderRow[]> {
+export async function leaderboard(ladder: Contract, versus: Contract, moveLog: Contract, extra: string[] = []): Promise<LeaderRow[]> {
   const n = Math.min(Number(await moveLog.playerCount()), 200);
-  const addrs: string[] = await Promise.all(Array.from({ length: n }, (_, i) => moveLog.players(i)));
+  const fought: string[] = await Promise.all(Array.from({ length: n }, (_, i) => moveLog.players(i)));
+  // fighters who have played (move log) + fighters who registered a name in the lobby
+  const seen = new Set<string>();
+  const addrs = [...fought, ...extra].filter((a) => !seen.has(a.toLowerCase()) && !!seen.add(a.toLowerCase())).slice(0, 300);
   const rows = await Promise.all(
     addrs.map(async (a) => {
       const [bf, cl, w, l] = await Promise.all([ladder.bestFloor(a), ladder.ladderClears(a), versus.pvpWins(a), versus.pvpLosses(a)]);
       return { address: a, bestFloor: Number(bf), clears: Number(cl), wins: Number(w), losses: Number(l) };
     }),
   );
-  return rows
-    .filter((r) => r.bestFloor || r.clears || r.wins || r.losses)
-    .sort((x, y) => y.clears - x.clears || y.bestFloor - x.bestFloor || y.wins - x.wins);
+  // every registered fighter is listed (so anyone can be challenged); ranked results first
+  return rows.sort((x, y) => y.clears - x.clears || y.bestFloor - x.bestFloor || y.wins - x.wins || y.losses - x.losses);
 }
 
 export const MAX_RAGE_UI = MAX_RAGE;

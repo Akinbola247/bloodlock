@@ -1,36 +1,85 @@
-/** Lazy loader for Zama's relayer SDK (self-hosted under /relayer-sdk). Every mode is on-chain, so the
- *  ~6 MB download is prewarmed as soon as the player's account exists. */
-let instancePromise: Promise<any> | null = null;
+/**
+ * Zama relayer SDK, run in a Web Worker (public/fhe-worker.js, self-hosted SDK under /relayer-sdk).
+ * Proving an encrypted input costs seconds of CPU; off the main thread the fight keeps its frame rate.
+ * Every mode is on-chain, so the worker is started as soon as the player's account exists.
+ */
+import { SEPOLIA_RPC } from "./wallet";
 
-function loadScript(src: string) {
-  return new Promise<void>((res, rej) => {
-    if ((window as any).relayerSDK) return res();
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = () => res();
-    s.onerror = () => rej(new Error("Could not load the Zama relayer SDK"));
-    document.head.appendChild(s);
+let worker: Worker | null = null;
+let readyP: Promise<void> | null = null;
+let seq = 0;
+const waiting = new Map<number, { res: (v: any) => void; rej: (e: Error) => void }>();
+
+function call<T = any>(op: string, args: Record<string, unknown> = {}): Promise<T> {
+  const id = ++seq;
+  return new Promise<T>((res, rej) => {
+    waiting.set(id, { res, rej });
+    worker!.postMessage({ id, op, ...args });
   });
 }
 
-export function getFhe(network: unknown): Promise<any> {
-  if (!instancePromise) {
-    instancePromise = (async () => {
-      const at = (f: string) => new URL(`relayer-sdk/${f}`, document.baseURI).href;
-      await loadScript(at("relayer-sdk-js.umd.cjs"));
-      const sdk = (window as any).relayerSDK;
-      // explicit wasm locations (the bundle defaults to the site root). Proving an encrypted input is the slow
-      // part: with COOP/COEP (crossOriginIsolated) it runs on a worker pool — the pool's script is
-      // /workerHelpers.js at the site root, where the bundle looks for it; without isolation, one thread.
-      const thread = (globalThis as any).crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 4, 8) : 0;
-      await sdk.initSDK({ tfheParams: at("tfhe_bg.wasm"), kmsParams: at("kms_lib_bg.wasm"), thread });
-      return sdk.createInstance({ ...sdk.SepoliaConfig, network });
-    })().catch((e) => {
-      instancePromise = null;
+function start(): Promise<void> {
+  if (!readyP) {
+    worker = new Worker(new URL("fhe-worker.js", document.baseURI).href);
+    worker.onmessage = (ev) => {
+      const { id, ok, value, error } = ev.data;
+      const w = waiting.get(id);
+      if (!w) return;
+      waiting.delete(id);
+      if (ok) w.res(value);
+      else w.rej(new Error(error));
+    };
+    worker.onerror = (e) => console.warn("fhe worker", e.message);
+    // with COOP/COEP (crossOriginIsolated) the proof runs on a thread pool; without it, one worker thread
+    const thread = (globalThis as any).crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 4, 8) : 0;
+    readyP = call("init", { rpc: SEPOLIA_RPC, thread }).catch((e) => {
+      readyP = null;
+      worker?.terminate();
+      worker = null;
       throw e;
     });
   }
-  return instancePromise;
+  return readyP;
+}
+
+/** download + initialise the SDK now, so the first Commit doesn't wait for it */
+export const prewarmFhe = () => start();
+
+/** encrypt 8-bit (default) or 64-bit values for `contract`, bound to `user` (the msg.sender of the call) */
+export async function fheEncrypt(contract: string, user: string, values: (number | bigint)[], bits: 8 | 64 = 8) {
+  await start();
+  return call<{ handles: string[]; proof: string }>("encrypt", { contract, user, values: values.map(String), bits });
+}
+
+/** public decryption through the Zama relayer: clear values + the KMS proof the contract checks */
+export async function fhePublicDecrypt(handles: string[]) {
+  await start();
+  return call<{ clearValues: Record<string, bigint | number | boolean>; decryptionProof: string }>("publicDecrypt", { handles });
+}
+
+/** user decryption: only works for handles whose ACL allows `user` (Rage, Hidden Style, token balance) */
+export async function fheUserDecrypt(
+  pairs: { handle: string; contractAddress: string }[],
+  user: string,
+  signTypedData: (domain: any, types: any, message: any) => Promise<string>,
+) {
+  await start();
+  const kp = await call<{ publicKey: string; privateKey: string }>("keypair");
+  const contracts = [...new Set(pairs.map((p) => p.contractAddress))];
+  const startTs = Math.floor(Date.now() / 1000);
+  const days = 1;
+  const eip = await call<any>("eip712", { publicKey: kp.publicKey, contracts, start: startTs, days });
+  const signature = await signTypedData(eip.domain, { UserDecryptRequestVerification: eip.types.UserDecryptRequestVerification }, eip.message);
+  return call<Record<string, bigint | number | boolean>>("userDecrypt", {
+    pairs,
+    privateKey: kp.privateKey,
+    publicKey: kp.publicKey,
+    signature: signature.replace(/^0x/, ""),
+    contracts,
+    user,
+    start: startTs,
+    days,
+  });
 }
 
 export const toHex = (u: Uint8Array | string) =>

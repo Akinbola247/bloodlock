@@ -5,17 +5,23 @@ No wallet, no gas: players get an in-browser smart account (EIP-7702) and a rela
 
 Zama Developer Program — Mainnet Season 5 · Confidential Gaming.
 
-**▶ Play: https://bloodlock.vercel.app** (Sepolia · desktop Chrome/Edge/Firefox recommended)
+**Play: https://bloodlock.vercel.app** (Sepolia testnet · desktop Chrome/Edge/Firefox, or a phone in landscape)
+
+> **Disclaimer.** This project is not audited, endorsed or operated by Zama. Use at your own risk. It runs on the
+> Sepolia testnet only; cBLOOD has no monetary value.
 
 ```
 zama/
-├── contracts/   Hardhat + FHEVM — BloodlockCore/Ladder/Versus, BloodlockMoveLog, BloodlockAccount (7702), tests, deploy
+├── contracts/   Hardhat + FHEVM — BloodlockCore/Ladder/Versus, BloodlockMoveLog, BloodlockAccount (7702),
+│                BloodToken (ERC-7984 cBLOOD), BloodlockVault (rewards + sealed wagers), BloodlockLobby, tests, deploy
 └── web/         Vite + Three.js game client (training, solo ladder, online versus) + the gas relayer (web/relayer, web/api)
 ```
 
 ## The game
 
-* **Brawl.** Real-time 3D fighting. Jab, cross, kick, uppercut and block. Each fighter also has **two powers**:
+* **Brawl.** Real-time 3D fighting. Every fighter has the same core move list: jab, cross, roundhouse kick,
+  rising uppercut, low sweep, block, jump, **front flip**, **back flip** and a flying kick from the air. Ground
+  strikes pass under a jump, the sweep whiffs on one, and the uppercut is the anti-air. Each fighter also has **two powers**:
 
   | Fighter | Power 1 | Power 2 |
   |---|---|---|
@@ -34,7 +40,13 @@ zama/
 
   Each fighter gets **3 Commits per match**: they are the big, encrypted swings.
 * **Solo Ladder.** 8 floors. Each floor is a best-of-3 against a smarter boss. One loss ends the run (permadeath).
-* **Versus.** 1v1 online. Create a room, share the 5-letter code, fight. It runs peer-to-peer (WebRTC), with no game server.
+* **Versus.** 1v1 online. Create a room and share the 5-letter code or the invite link, or **challenge a player
+  straight from the leaderboard**: the challenge and the answer are on-chain events (`BloodlockLobby`), so the other
+  player's game pops it up wherever they are. The fight itself runs peer-to-peer (WebRTC), with no game server.
+* **cBLOOD, a confidential token (ERC-7984).** Every fighter gets a starter purse of 100. A Ranked win pays a base
+  reward plus a bonus rolled with on-chain encrypted randomness. In Versus you can put up a **sealed wager**: each
+  player stakes an encrypted amount, neither ever learns the other's stake, and the winner takes twice the smaller one.
+  Balances are encrypted on-chain; only the owner can decrypt theirs (tap the purse in the top bar).
 * **Everything is on-chain.** Training, Practice and Ranked all run every Hidden Style, Commit, round and move through Sepolia, gas sponsored. Practice is unranked (`startPractice`, `createPvp(…, ranked = false)`): same FHE rules and reveal, but it never touches ladder progress, W/L or the leaderboard. Ranked counts.
 * **Onboarding + Training.** A first-visit walkthrough creates your fighter account. Then a training room checks off every control, from walking to sealing a counter.
 
@@ -51,12 +63,16 @@ Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted F
 | Your Hidden Style | opponent, until the match ends | encrypted at match start, owner-only ACL |
 | The boss's style, moves and bets | **everyone, including us** | `FHE.randEuint8()`: on-chain encrypted randomness |
 | Who won a Commit, and the damage | nobody (public) | the only values made publicly decryptable during a match, and verified with KMS signatures |
+| Your cBLOOD balance | everyone but you | ERC-7984 `euint64` balance; the game shows it through **user decryption** (EIP-712 signed request, `userDecrypt`) |
+| Your Ranked loot roll | everyone, until it is in your balance | `base + FHE.randEuint64(16)`, minted straight into your encrypted balance |
+| Your Versus wager | your rival, and everyone else | `externalEuint64` stake + input proof; the vault settles with `FHE.min`, `FHE.add`, `FHE.sub` on ciphertexts |
 
 ### Packages
 
 | Package | Version | Used for |
 |---|---|---|
-| `@fhevm/solidity` | ^0.11.1 | `FHE` library, `euint8` / `ebool` / `externalEuint8`, `ZamaEthereumConfig` |
+| `@fhevm/solidity` | ^0.11.1 | `FHE` library, `euint8` / `euint64` / `ebool` / `externalEuint8` / `externalEuint64`, `ZamaEthereumConfig` |
+| `@openzeppelin/confidential-contracts` | 0.5.3 | `ERC7984` confidential fungible token (cBLOOD) |
 | `@zama-fhe/relayer-sdk` | 0.4.1 | browser encryption, public decryption, KMS proofs (self-hosted UMD + wasm) |
 | `@fhevm/hardhat-plugin` | ^0.4.2 | FHEVM mock for the test suite (`fhevm.createEncryptedInput`, `publicDecrypt`, `userDecryptEuint`) |
 | `@fhevm/mock-utils` | ^0.4.2 | mock coprocessor / KMS behind the plugin |
@@ -102,10 +118,36 @@ Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted F
 
 `resolveClash(id, outcome, damage, decryptionProof)` takes the KMS-signed clear result. Events carry the handles (`ClashSealed(…, outcomeHandle, damageHandle)`) and the verified values (`ClashResolved(…, outcome, damage)`).
 
+### The confidential economy: cBLOOD (ERC-7984), the vault and the lobby
+
+**`BloodToken`** is an `ERC7984` from OpenZeppelin's confidential-contracts (`cBLOOD`, 0 decimals). Balances and
+transfer amounts are `euint64`. `claimStarter()` mints 100 once per address. `mint(to, amount)` is restricted to
+minters (the vault) and checks `FHE.isAllowed` on the amount it is given.
+
+**`BloodlockVault`** reads match results straight from `BloodlockLadder` / `BloodlockVersus`, so it pays out only for
+results the game contracts recorded (and those only count after KMS verification):
+- `claimReward(isVersus, matchId)`: a finished, **Ranked** match, claimed once by its winner. The amount is
+  `base + FHE.randEuint64(16)`, where base is `10 + 10 × floor` on the ladder and 30 in Versus. The bonus is
+  encrypted randomness: nobody can see or game the roll, and the `Rewarded` event carries only the handle.
+- `stake(matchId, encAmount, proof)`: each fighter of a Versus match may stake once, while it is waiting or active.
+  The amount is an `externalEuint64` with an input proof. The vault pulls it with `confidentialTransferFrom` (the
+  player first makes the vault an ERC-7984 operator, in the same gasless batch) and keeps the amount it actually got,
+  so staking more than you hold moves 0 and reveals nothing.
+- `settle(matchId)`: once the match is final. A draw, a cancelled match, or a stake from one side only is refunded.
+  Otherwise, with `m = FHE.min(stakeA, stakeB)`, the winner receives their own stake + `m` and the loser gets back
+  their stake − `m`. The pot (`2m`) is allowed to both players, so each can decrypt it; neither stake is ever public.
+
+**`BloodlockLobby`** is plain (no FHE): names, presence pings and challenges as events
+(`Challenged(from, to, room, ranked, wager)`, `Answered`). The leaderboard lists named players and shows who is online.
+
+**User decryption in the browser.** The purse calls `generateKeypair`, `createEIP712`, signs the request with the
+in-browser key, and calls `userDecrypt`. Wager pots and loot rolls are decrypted the same way.
+
 ### Client (browser)
 
-**Loading the SDK** (`web/src/chain/fhe.ts`).
+**Loading the SDK** (`web/src/chain/fhe.ts`, `web/public/fhe-worker.js`).
 - The Zama relayer SDK is **self-hosted** under `web/public/relayer-sdk/`: the UMD bundle, `tfhe_bg.wasm`, `kms_lib_bg.wasm` and the worker helpers.
+- It runs inside a **Web Worker**, so encrypting a Commit never freezes the 60 fps fight (measured: no frame over 17 ms during a seal).
 - It is loaded lazily and **prewarmed** as soon as the player's account exists, so the first Commit doesn't wait for the ~6 MB download.
 - `initSDK({ tfheParams, kmsParams, thread })` gets explicit wasm URLs, because the bundle otherwise looks for them at the site root.
 - **Threads** are enabled only when the page is `crossOriginIsolated`. Both the Vite dev server and `vercel.json` send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`, so production runs threaded TFHE.
@@ -146,7 +188,7 @@ Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted F
 
 ### Tests on the FHEVM mock
 
-`contracts/test/Bloodlock.ts` has 17 tests, all passing. They run the real contracts on the `@fhevm/hardhat-plugin` mock and cover:
+`contracts/test/Bloodlock.ts` (17) and `contracts/test/Economy.ts` (7): 24 tests, all passing. They run the real contracts on the `@fhevm/hardhat-plugin` mock and cover:
 - the full STRIKE/GRAB/EVADE matrix under encryption;
 - bet scaling and the Hidden Style bonus;
 - reversal onto the attacker;
@@ -157,7 +199,11 @@ Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted F
 - sealed moves staying undecryptable until match end, then the full reveal;
 - a Ladder floor against an FHE-random boss;
 - Practice matches that never touch rankings;
-- the gasless EIP-7702 flow, end to end.
+- the gasless EIP-7702 flow, end to end;
+- cBLOOD: the starter purse decrypts only for its owner, a Ranked ladder win pays `base + roll`, Practice pays nothing;
+- sealed wagers: the winner gets `2 × min`, the loser keeps the rest; a one-sided stake and a cancelled match refund;
+  only the two fighters can stake, once each;
+- the lobby: names, challenges, answers.
 
 ## On-chain, gasless, no wallet
 
@@ -186,6 +232,11 @@ Every Secret Commit, Rage pool, Hidden Style and boss decision is an encrypted F
 | `BloodlockRules` — every FHE computation (shared library) | [`0x7D9b9b5AA69CE7072479e70d7e678304A9285F92`](https://sepolia.etherscan.io/address/0x7D9b9b5AA69CE7072479e70d7e678304A9285F92) |
 | `BloodlockMoveLog` — hash-chained brawl moves | [`0xe7F96F453eE1103CE9120A639B2ED29139F8C3C8`](https://sepolia.etherscan.io/address/0xe7F96F453eE1103CE9120A639B2ED29139F8C3C8) |
 | `BloodlockAccount` — EIP-7702 delegate for gasless play | [`0xB911f6524D9a31E81d1ae295010dbdA601A325e5`](https://sepolia.etherscan.io/address/0xB911f6524D9a31E81d1ae295010dbdA601A325e5) |
+| `BloodToken` — cBLOOD, ERC-7984 confidential token | [`0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3`](https://sepolia.etherscan.io/address/0xA52bf97dc7c756dfF33159A10E87Fc1F84cb0bb3) |
+| `BloodlockVault` — encrypted rewards + sealed wagers | [`0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a`](https://sepolia.etherscan.io/address/0x015Fc1C241Dbfc6F330ab65Eb657b70CD749182a) |
+| `BloodlockLobby` — names, presence, challenges | [`0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3`](https://sepolia.etherscan.io/address/0xddF4Abf47c29C3E1d829Cc3D37121B0532Ad39f3) |
+
+All eight contracts are source-verified on Etherscan and Sourcify.
 
 Ladder and Versus inherit `BloodlockCore` and DELEGATECALL into the `BloodlockRules` library, which holds every
 FHE operation once. Sepolia charges ~1,870 gas per byte of deployed code with a 16.7M gas cap per transaction, so
@@ -195,9 +246,10 @@ this split keeps every contract between 1 and 6.6 KB.
 
 ```bash
 # contracts
-cd contracts && npm install && npx hardhat test          # 17 tests on the FHEVM mock (incl. the gasless 7702 flow)
+cd contracts && npm install && npx hardhat test          # 24 tests on the FHEVM mock (incl. the gasless 7702 flow + economy)
 npx hardhat vars set MNEMONIC                            # deployer with Sepolia ETH
 npx hardhat deploy --network sepolia                     # writes web/src/chain/deployment.json + ABIs
+npx hardhat deploy --network sepolia --tags v3           # only the economy: token, vault, lobby
 
 # relayer (pays gas for players; fund its address with a little Sepolia ETH)
 cd ../web && echo "RELAYER_PRIVATE_KEY=0x…" > relayer/.env   # git-ignored
@@ -214,16 +266,25 @@ On Vercel, set `RELAYER_PRIVATE_KEY` (and optionally `SEPOLIA_RPC_URL`) as envir
 | Key | Action |
 |---|---|
 | `A` / `D` | move |
+| `W` | jump (`W` + toward: front flip, `W` + away: back flip) |
 | `S` | block |
 | `J` | jab |
 | `K` | cross |
-| `L` | kick |
+| `L` | kick (`S` + `L`: low sweep; any strike in the air: flying kick) |
 | `U` | uppercut |
 | `I` / `O` | powers |
 | `SPACE` | Secret Commit (full meter) |
 
-In the Commit panel, use a click or `1` / `2` / `3` for the style, `↑` / `↓` for the bet, and `Enter` to seal. Phones get touch controls.
+In the Commit panel, use a click or `1` / `2` / `3` for the style, `↑` / `↓` for the bet, and `Enter` to seal.
+Phones get an on-screen pad (flick the stick up to jump); game controllers work too.
+
+**Sound and visuals.** All audio is synthesised in WebAudio (no files): a compressed mix bus with a generated hall
+reverb, layered hit / block / whoosh / landing sounds, and a procedural score (war drums, drone, minor ostinato) for
+the menus and fights. Strike trails, shockwave rings, landing dust and hit sparks are pooled GPU effects.
 
 ## Credits
 
-3D fighters generated with Meshy (free plan, **CC BY 4.0**), rigged and animated with our own Blender pipeline.
+3D fighters generated with Meshy (free plan, **CC BY 4.0**), rigged in our own Blender pipeline; every move is
+procedural IK animation generated in the browser.
+
+This project is not audited, endorsed or operated by Zama. Use at your own risk.

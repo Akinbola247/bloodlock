@@ -309,7 +309,11 @@ export class Stage {
   }
 
   /** frame the two fighters like a 2D fighter with a little depth */
-  frame(x1: number, x2: number, dt: number, closeUp = false) {
+  /** lift = the higher fighter's feet above the floor: the camera rises and pulls back to keep a jump in frame */
+  private lift = 0;
+  frame(x1: number, x2: number, dt: number, closeUp = false, lift = 0) {
+    // rise fast, settle slowly (no bob on every landing)
+    this.lift += (lift - this.lift) * (1 - Math.exp(-dt * (lift > this.lift ? 8 : 2.5)));
     const mid = (x1 + x2) / 2;
     const span = Math.abs(x2 - x1);
     const aspect = this.camera.aspect;
@@ -317,12 +321,13 @@ export class Stage {
     let dist = fitW / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.max(aspect, 0.55));
     dist = THREE.MathUtils.clamp(dist, 5.6, aspect < 1 ? 14 : 11);
     if (closeUp) dist = 4.2;
+    else dist += this.lift * 1.1;
     const t = this.clock.elapsedTime;
     const orbitAng = this.orbit ? Math.sin(t * 0.35) * 0.7 : 0.08;
-    const want = this.want.set(mid + Math.sin(orbitAng) * dist, closeUp ? 1.35 : 1.3 + dist * 0.03, Math.cos(orbitAng) * dist);
+    const want = this.want.set(mid + Math.sin(orbitAng) * dist, closeUp ? 1.35 : 1.3 + dist * 0.03 + this.lift * 0.35, Math.cos(orbitAng) * dist);
     const k = 1 - Math.exp(-dt * (closeUp ? 3 : 5));
     this.camPos.lerp(want, k);
-    this.camTarget.lerp(this.look.set(mid, closeUp ? 1.15 : 0.95, 0), k);
+    this.camTarget.lerp(this.look.set(mid, closeUp ? 1.15 : 0.95 + this.lift * 0.45, 0), k);
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;

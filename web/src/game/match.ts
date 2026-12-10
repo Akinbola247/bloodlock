@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { Fighter, ATTACKS, isPower, type AttackKind, type HitSpec } from "./fighter";
+import { Fighter, ATTACKS, isPower, type AttackKind, type AirKind, type HitSpec } from "./fighter";
 import { AI } from "./ai";
+import { Trail } from "./render/trail";
 import { Powers, type PowerHit } from "./powers";
 import type { Stage } from "./stage";
 import type { Input } from "./input";
@@ -49,11 +50,22 @@ export interface CommitLog {
   outcome: number;
   damage: number;
 }
-export type MatchResult = { won: boolean; draw: boolean; wins: [number, number]; commits: CommitLog[]; txs: string[]; matchId?: string; note?: string };
+export type MatchResult = {
+  won: boolean;
+  draw: boolean;
+  wins: [number, number];
+  commits: CommitLog[];
+  txs: string[];
+  matchId?: string;
+  note?: string;
+  /** resolves once the last round report has settled the match on-chain (the reveal can be decrypted then) */
+  settled: Promise<unknown>;
+};
 
 /** what the training checklist listens to */
 export type MatchEvent =
   | { e: "walk"; dist: number }
+  | { e: "air"; kind: AirKind }
   | { e: "land"; kind: AttackKind | "power"; blocked: boolean }
   | { e: "blocked" }
   | { e: "cast"; kind: "p1" | "p2" }
@@ -62,7 +74,7 @@ export type MatchEvent =
 const ARENA = 4.2;
 const COMMIT_SECONDS = { attack: 9, counter: 6 };
 /** move-log codes (one byte each, see logMove) */
-const MV: Record<string, number> = { light: 1, heavy: 2, kick: 3, upper: 4, p1: 5, p2: 6, block: 7, land: 8, taken: 9, commit: 10, round: 11, pos: 12 };
+const MV: Record<string, number> = { light: 1, heavy: 2, kick: 3, upper: 4, p1: 5, p2: 6, block: 7, land: 8, taken: 9, commit: 10, round: 11, pos: 12, jump: 13, front: 14, back: 15, air: 16, sweep: 17 };
 
 export class Match {
   f: [Fighter, Fighter];
@@ -86,6 +98,8 @@ export class Match {
   private resolveEnd!: (r: MatchResult) => void;
   private netT = 0;
   private remoteTarget = 0;
+  private remoteY = 0;
+  private remoteSpin = 0;
   private remoteAction = "";
   private offs: (() => void)[] = [];
   private slowmo = 1;
@@ -146,8 +160,22 @@ export class Match {
     return (1 - this.s.mySide) as 0 | 1;
   }
 
+  private trails: Trail[] = [];
+
   async load() {
     await Promise.all(this.f.map((f) => f.load(this.stage.scene)));
+    this.trails = this.f.map((f) => new Trail(this.stage.scene, f.def.color, f.def.id === 2 ? 0.3 : 0.22));
+    for (const f of this.f) {
+      f.remote = !!this.s.room && f === this.opp;
+      f.onLand = (who, hard) => {
+        this.fx.sLand(hard);
+        this.fx.dust(this.v.set(who.x, 0, 0.1), hard ? 22 : 12, hard ? 1.3 : 1);
+        if (hard) {
+          this.fx.ring(this.v.set(who.x, 0.04, 0.1), who.def.color, 1.6, true, 0.4);
+          this.stage.addShake(0.08);
+        }
+      };
+    }
     this.f.forEach((f, i) => {
       f.maxHp = this.s.maxHp[i];
       f.hp = f.maxHp;
@@ -173,6 +201,7 @@ export class Match {
   }
 
   private placeFighters() {
+    for (const f of this.f) f.ground();
     this.f[0].x = -1.6;
     this.f[1].x = 1.6;
     this.f[0].facing = 1;
@@ -255,6 +284,7 @@ export class Match {
       l.play("ko", 0.05, 0.9);
       l.setState("ko");
       this.fx.sKO();
+      this.fx.duck(0.15, 3.5);
       this.stage.addShake(0.5);
       this.stage.impact(1, 0.55, "#ffffff");
       this.fx.spark(this.v.set(l.x, 1.2, 0.1), w!.def.color, 90);
@@ -298,12 +328,14 @@ export class Match {
     // keep facing each other
     if (this.phase === "brawl") {
       const d = this.f[1].x - this.f[0].x;
-      if (this.f[0].state !== "attack" && !this.f[0].vanished) this.f[0].facing = d >= 0 ? 1 : -1;
-      if (this.f[1].state !== "attack" && !this.f[1].vanished) this.f[1].facing = d >= 0 ? -1 : 1;
+      const turn = (f: Fighter) => f.state !== "attack" && !f.vanished && !f.airborne && f.y <= 0;
+      if (turn(this.f[0])) this.f[0].facing = d >= 0 ? 1 : -1;
+      if (turn(this.f[1])) this.f[1].facing = d >= 0 ? -1 : 1;
     }
     this.powers.update(dt, this.stage.clock.elapsedTime);
+    this.f.forEach((f, i) => this.trails[i]?.update(dt, f.strikingLimb(), this.stage.camera));
     this.fx.update(dt);
-    this.stage.frame(this.f[0].x, this.f[1].x, rawDt, this.phase === "commit" || (this.phase === "roundEnd" && this.slowmo < 1));
+    this.stage.frame(this.f[0].x, this.f[1].x, rawDt, this.phase === "commit" || (this.phase === "roundEnd" && this.slowmo < 1), Math.max(this.f[0].y, this.f[1].y));
     if (this.comboT > 0) {
       this.comboT -= rawDt;
       if (this.comboT <= 0) this.hud.combo(0);
@@ -317,7 +349,7 @@ export class Match {
     // ---- local control
     const mv = this.input.left ? -1 : this.input.right ? 1 : 0;
     const x0 = this.me.x;
-    this.control(this.me, dt, mv, this.input.block, this.input.takeAttack());
+    this.control(this.me, dt, mv, this.input.block, this.input.takeAttack(), this.input.takeJump() ? mv : undefined);
     if (this.input.takeCommit()) this.tryCommit(this.s.mySide);
     if (mv) {
       this.walked += Math.abs(this.me.x - x0);
@@ -329,16 +361,18 @@ export class Match {
     if (this.ai) {
       const a = this.ai.update(this.opp, this.me, dt, this.commitsLeft[this.oppSide]);
       if (a.commit) this.tryCommit(this.oppSide);
-      else this.control(this.opp, dt, a.move, a.block, a.attack);
+      else this.control(this.opp, dt, a.move, a.block, a.attack, a.jump);
     } else if (!this.opp.vanished) {
       const gap = this.remoteTarget - this.opp.x;
       this.opp.x += Math.abs(gap) > 1.5 ? gap : gap * Math.min(1, dt * 14); // snap on teleports
+      this.opp.setRemoteAir(this.remoteY, this.remoteSpin, dt);
     }
     if (this.phase !== "brawl") return;
     // ---- separation + arena bounds
     const gap = this.f[1].x - this.f[0].x;
     const minGap = 0.75;
-    if (Math.abs(gap) < minGap && !this.f[0].vanished && !this.f[1].vanished) {
+    // fighters pass over each other in the air (a flip can cross up), never through each other on the floor
+    if (Math.abs(gap) < minGap && !this.f[0].vanished && !this.f[1].vanished && this.f[0].y < 0.7 && this.f[1].y < 0.7) {
       const push = (minGap - Math.abs(gap)) / 2;
       const s = Math.sign(gap) || 1;
       if (this.me === this.f[0] || this.ai) this.f[0].x -= push * s;
@@ -386,7 +420,21 @@ export class Match {
           x: me.x,
           f: me.facing,
           s: me.state,
-          a: me.attack ? (isPower(me.attack) ? me.power(me.attack).clip : ATTACKS[me.attack].clip) : me.state === "walk" ? "walk" : me.blocking ? "guard" : "stance",
+          a: me.attack
+            ? isPower(me.attack)
+              ? me.power(me.attack).clip
+              : ATTACKS[me.attack].clip
+            : me.state === "air"
+              ? me.air === "jump" ? "jump" : "flip"
+              : me.state === "land"
+                ? "land"
+                : me.state === "walk"
+                  ? "walk"
+                  : me.blocking
+                    ? "guard"
+                    : "stance",
+          y: Math.round(me.y * 100) / 100,
+          r: Math.round(me.spinA * 100) / 100,
           g: me.guard,
           m: me.meter,
           b: me.blocking,
@@ -400,8 +448,26 @@ export class Match {
     if (this.moveT >= 3) this.flushMoves();
   }
 
-  private control(f: Fighter, dt: number, move: number, block: boolean, atk?: AttackKind) {
+  private control(f: Fighter, dt: number, move: number, block: boolean, atk?: AttackKind, jump?: number) {
     if (f.state === "hit" || f.state === "ko" || f.state === "intro" || f.vanished) return;
+    if (f.airborne) {
+      // in the air every strike button is the flying kick (powers stay on the floor)
+      if (atk && !isPower(atk) && f.tryAttack("air")) {
+        this.fx.sWhoosh();
+        if (f === this.me) this.logMove("air");
+      }
+      return;
+    }
+    if (f.state === "land") return;
+    if (jump !== undefined && f.state !== "attack" && f.jump(jump)) {
+      this.fx.sJump(f.air !== "jump");
+      if (f === this.me) {
+        this.logMove(f.air);
+        this.onEvent?.({ e: "air", kind: f.air });
+      }
+      return;
+    }
+    if (atk === "kick" && block) atk = "sweep";
     f.blocking = block && f.state !== "attack";
     if (atk && f.tryAttack(atk)) {
       if (f.state === "attack" && f.stateT < 0.02) {
@@ -434,6 +500,9 @@ export class Match {
   private checkHit(att: Fighter, def: Fighter, remote: boolean) {
     const hit = att.activeHit();
     if (!hit || def.vanished) return;
+    // height: ground strikes pass under a jump, a sweep whiffs on anyone off the floor, the uppercut is anti-air
+    if (def.y > 0.45 && !hit.spec.air) return;
+    if (hit.spec.low && def.y > 0.08) return;
     const reach = att.x + att.facing * hit.spec.range;
     const inFront = Math.sign(def.x - att.x) === att.facing;
     if (!inFront || Math.abs(def.x - att.x) > hit.spec.range + 0.15 || Math.abs(reach - def.x) > hit.spec.range) return;
@@ -484,6 +553,8 @@ export class Match {
     const heavy = kind !== "light";
     this.fx.sHit(heavy);
     this.fx.spark(pos, att.def.color, heavy ? 40 : 22);
+    if (heavy) this.fx.ring(pos, att.def.color, kind === "upper" || kind === "power" || crushed ? 2.2 : 1.4);
+    if (kind === "sweep" || kind === "upper") this.fx.dust(this.v.set(def.x, 0, 0.1), 16, 1.1);
     this.fx.floatText(pos, crushed ? `GUARD CRUSH -${dmg}` : String(dmg), kind === "upper" || kind === "power" || crushed ? "crit" : "");
     this.stage.addShake(heavy ? 0.22 : 0.08);
     if (kind === "upper" || crushed) this.stage.impact(0.85, 0.25, att.def.color);
@@ -529,6 +600,8 @@ export class Match {
       room.on((m) => {
         if (m.t === "state") {
           this.remoteTarget = m.x;
+          this.remoteY = m.y ?? 0;
+          this.remoteSpin = m.r ?? 0;
           this.opp.facing = m.f;
           this.opp.guard = m.g;
           this.opp.meter = m.m;
@@ -542,9 +615,10 @@ export class Match {
           if (this.phase === "brawl" && m.a && m.a !== this.remoteAction && this.opp.state !== "hit") {
             this.remoteAction = m.a;
             const loop = m.a === "walk" || m.a === "stance" || m.a === "guard";
-            this.opp.play(m.a, 0.08, m.a === "walk" && Math.sign(this.remoteTarget - this.opp.x) !== this.opp.facing ? -0.9 : 1);
+            const d = this.opp.play(m.a, 0.08, m.a === "walk" && Math.sign(this.remoteTarget - this.opp.x) !== this.opp.facing ? -0.9 : 1);
             this.opp.state = loop ? ((m.s as any) ?? "idle") : "attack";
             this.opp.stateT = 0;
+            if (!loop) this.opp.attackDur = d + 0.5; // the rival's next state message ends it
           }
         } else if (m.t === "hit" && this.phase === "brawl") {
           const r = this.me.takeHit({ dmg: m.dmg, stun: m.stun, push: m.push, launch: m.launch, chip: m.chip }, m.x, 1, !!m.unblockable);
@@ -582,7 +656,8 @@ export class Match {
       }),
     );
     room.onClose = () => {
-      if (this.phase !== "over") this.end(true, false, "Opponent disconnected");
+      // closing my own connection (forfeit) also fires this: only a rival who vanished counts as a win
+      if (this.phase !== "over" && !this.forfeiting) this.end(true, false, "Opponent disconnected");
     };
   }
 
@@ -609,6 +684,7 @@ export class Match {
     att.meter = 0;
     this.logMove("commit", attacker);
     for (const f of this.f) {
+      f.ground();
       f.attack = undefined;
       f.queued = undefined;
       f.vanished = false;
@@ -648,7 +724,7 @@ export class Match {
       out = await this.s.backend.sealCommit(await this.s.matchId, mySide, attacker, choice.move, choice.bet, stageMsg);
     } catch (e: any) {
       console.error(e);
-      this.hud.clashStage(`⚠ ${e?.shortMessage || e?.message || e}`);
+      this.hud.clashStage(`Seal failed: ${e?.shortMessage || e?.message || e}`);
       await sleep(2500);
       this.closeCommit();
       this.resumeBrawl();
@@ -666,13 +742,15 @@ export class Match {
 
     const winnerSide = out.outcome === 2 ? 0 : out.outcome === 1 ? 1 : -1;
     const attackerWon = winnerSide === attacker;
-    const oppTxt = out.oppMove !== undefined ? `${moveName(out.oppMove)} ×${out.oppBet}` : "🔒 sealed until the match ends";
     const head = winnerSide < 0 ? "DEFLECTED" : attackerWon ? `SECRET ${moveName(winnerSide === mySide ? choice.move : out.oppMove)}!`.replace("??", "STYLE") : "COUNTERED!";
     this.fx.sReveal();
-    this.hud.clashReveal(
-      `<span style="color:#e0a440">YOU: ${moveName(choice.move)} ×${paid}</span> vs <span style="color:#9b8f8a">${oppTxt}</span><br><b>${head}</b>` +
-        (winnerSide < 0 ? " · no damage" : ` · ${out.damage} DMG to ${winnerSide === mySide ? this.opp.def.name : "YOU"}`),
-    );
+    this.hud.clashReveal({
+      me: { move: choice.move, bet: paid },
+      opp: out.oppMove !== undefined ? { move: out.oppMove, bet: out.oppBet ?? 0 } : undefined,
+      winner: winnerSide < 0 ? "none" : winnerSide === mySide ? "me" : "opp",
+      head,
+      sub: winnerSide < 0 ? "same style · no damage" : `${out.damage} damage to ${winnerSide === mySide ? this.opp.def.name : "you"} · verified by Zama KMS`,
+    });
     this.hud.ticker("");
     await sleep(1400);
     this.hud.hideClash();
@@ -787,12 +865,10 @@ export class Match {
     this.hud.ticker(note ?? "");
     this.flushMoves(true);
     if (this.s.mode !== "training") this.s.backend.finishMatch(won && !draw);
-    // the last round report settles the match on-chain; wait for it so the results can be decrypted
-    if (this.reports.length) {
-      this.hud.ticker("Settling the match on-chain…");
-      await Promise.race([Promise.allSettled(this.reports), sleep(120_000)]);
-    }
-    this.resolveEnd?.({ won, draw, wins: [...this.wins] as [number, number], commits: this.log, txs: this.txs, matchId: this.matchId, note });
+    // the last round report settles the match on-chain. The results screen shows at once; only the decrypted
+    // reveal there waits for this.
+    const settled = Promise.race([Promise.allSettled(this.reports), sleep(120_000)]);
+    this.resolveEnd?.({ won, draw, wins: [...this.wins] as [number, number], commits: this.log, txs: this.txs, matchId: this.matchId, note, settled });
   }
 
   /** training complete / quit */
@@ -824,6 +900,7 @@ export class Match {
     this.offs.forEach((o) => o());
     this.powers.dispose();
     this.f.forEach((f) => f.dispose(this.stage.scene));
+    this.trails.forEach((t) => t.dispose(this.stage.scene));
     this.hud.show(false);
   }
 }

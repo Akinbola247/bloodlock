@@ -20,7 +20,9 @@ import { COMMITS, START_RAGE } from "./chain/rules";
 import { ChainBackend, type OpenMatch, arenaAddresses, leaderboard, LADDER_ABI, VERSUS_ABI, MOVELOG_ABI, type Backend } from "./chain/backend";
 import { connectGasless, connectInjected, hasInjected, hasLocalKey, balanceOf, short, SEPOLIA_RPC, SEPOLIA_CHAIN_ID, type Account } from "./chain/wallet";
 import { relayerInfo, type RelayerInfo } from "./chain/aa";
-import { getFhe } from "./chain/fhe";
+import { prewarmFhe } from "./chain/fhe";
+import { Economy, economyAddresses, type Challenge } from "./chain/economy";
+import { ICON } from "./ui/icons";
 import { Room } from "./net/peer";
 import { renderPortraits } from "./ui/portraits";
 
@@ -88,7 +90,7 @@ nav.onOk = () => fx.uiOk();
 nav.onBackSound = () => fx.uiBack();
 nav.onDevice = () => applyTouch();
 pad.onActive = () => nav.setDevice("pad");
-pad.onConnect = (n) => toast(`🎮 ${n || "Controller"} connected`);
+pad.onConnect = (n) => toast(`${n || "Controller"} connected`);
 
 /** which part of the front end owns the screen */
 let front: "boot" | "gate" | "intro" | "title" | "menu" | "vs" | "match" = "boot";
@@ -104,6 +106,8 @@ let net: "practice" | "ranked" = store.get("bloodlock.net") === "ranked" ? "rank
 let account: Account | null = null;
 /** every mode plays on-chain through this backend (Practice = unranked, Ranked = counts) */
 let chain: ChainBackend | null = null;
+/** cBLOOD (ERC-7984), the vault and the lobby: created with the account */
+let econ: Economy | null = null;
 let mode: "ladder" | "versus" = "ladder";
 let pick = clampInt(store.get("bloodlock.pick"), 0, 3);
 let style = clampInt(store.get("bloodlock.style"), 0, 2);
@@ -111,6 +115,8 @@ let match: Match | null = null;
 let matchSetup: any = null;
 let lastResult: { result: MatchResult; setup: any } | null = null;
 let room: Room | null = null;
+/** an invite link (?room=CODE): pick a fighter, then join that room */
+let pendingRoom = (params.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
 const portraits: Record<number, string> = {};
 const vsShots: Record<number, string> = {};
 
@@ -215,13 +221,14 @@ function gate() {
     const go = (e: Event) => {
       if (e instanceof KeyboardEvent && ["Tab", "Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
       window.removeEventListener("keydown", go, true);
-      window.removeEventListener("pointerdown", go, true);
+      window.removeEventListener("pointerup", go, true);
       fx.unlock();
+      // fullscreen needs a user activation: for touch that is the finger lifting (pointerup), not pointerdown
       if (coarse.matches) void fullscreen(true);
       res();
     };
     window.addEventListener("keydown", go, true);
-    window.addEventListener("pointerdown", go, true);
+    window.addEventListener("pointerup", go, true);
   });
 }
 
@@ -259,6 +266,7 @@ function playIntro() {
 
 function toTitle(fromIntro: boolean) {
   front = "title";
+  fx.music("menu");
   $("#boot").classList.add("hidden");
   $("#intro").classList.add("hidden");
   $("#menu").classList.add("hidden");
@@ -293,14 +301,45 @@ window.addEventListener("keydown", (e) => {
   if (front === "title" && !modalOpen && !["Tab", "Shift", "Control", "Alt", "Meta", "Enter", "Space", "NumpadEnter"].includes(e.code) && !e.repeat) $(".press").click();
 });
 
+const FS_KEY = "bloodlock.fullscreen";
+const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || (navigator as any).standalone === true;
+const fsElement = () => document.fullscreenElement || (document as any).webkitFullscreenElement;
 async function fullscreen(on: boolean) {
+  const el: any = document.documentElement;
   try {
-    if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen({ navigationUI: "hide" } as any);
-    if (!on && document.fullscreenElement) await document.exitFullscreen();
+    if (on && !fsElement()) {
+      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    }
+    if (!on && fsElement()) await (document.exitFullscreen?.() ?? (document as any).webkitExitFullscreen?.());
     if (on) await (screen.orientation as any)?.lock?.("landscape");
   } catch {
-    /* iOS Safari has no element fullscreen; add-to-home-screen runs fullscreen instead */
+    /* refused (no activation) or unsupported: the next tap tries again */
   }
+  if (!on) store.set(FS_KEY, "off");
+  else store.drop(FS_KEY);
+}
+/** phones: the browser drops fullscreen on app switches and system gestures; the next tap restores it */
+if (coarse.matches && !standalone) {
+  window.addEventListener(
+    "pointerup",
+    () => {
+      if (front !== "boot" && front !== "gate" && !fsElement() && store.get(FS_KEY) !== "off") void fullscreen(true);
+    },
+    true,
+  );
+}
+/** iPhone Safari has no page fullscreen at all: a Home Screen app is the only way to lose the browser bars */
+async function iosHomeScreenHint() {
+  if (!isIOS || standalone || (document.documentElement as any).requestFullscreen || store.get("bloodlock.ioshint")) return;
+  store.set("bloodlock.ioshint", "1");
+  await ask(
+    "PLAY FULL SCREEN",
+    "iPhone Safari keeps its bars on web pages. For the full arcade screen: tap Share, then Add to Home Screen, and open BLOODLOCK from your Home Screen.",
+    "GOT IT",
+    "LATER",
+  );
 }
 
 // ------------------------------------------------------------------ menu screens + history
@@ -313,7 +352,16 @@ function enterMenu() {
   $("#menu").classList.remove("hidden");
   renderProfile();
   go("scr-main");
-  if (store.get(ONBOARDED_KEY)) void offerResume();
+  if (pendingRoom && store.get(ONBOARDED_KEY) && arenaAddresses()) {
+    // arrived through an invite link: straight to fighter select, then the room joins itself
+    mode = "versus";
+    openSelect();
+    toast(`Invited to room ${pendingRoom}: pick your fighter`, 4000);
+    return;
+  }
+  if (store.get(ONBOARDED_KEY)) {
+    void iosHomeScreenHint().then(() => offerResume());
+  }
 }
 
 function hintsFor(id: string): [string, string][] {
@@ -366,6 +414,10 @@ function back() {
   if (cur === "scr-versus" || cur === "scr-result") {
     room?.close();
     room = null;
+  }
+  if (cur === "scr-select" || cur === "scr-versus") {
+    challengeTarget = null;
+    pendingRoom = "";
   }
   if (cur === "scr-result") {
     history.length = 0;
@@ -435,6 +487,7 @@ function ensureGasless() {
   if (account || !addrs) return;
   account = connectGasless(addrs.account);
   chain = new ChainBackend(account, addrs);
+  startEconomy();
   void relayerInfo().then((r) => {
     relayer = r;
     renderWallet();
@@ -445,17 +498,17 @@ function renderWallet() {
   const w = $(".wallet");
   const addrs = arenaAddresses();
   if (!addrs) {
-    w.innerHTML = `<span>⚠ The BLOODLOCK contracts are not deployed in this build.</span>`;
+    w.innerHTML = `<span>${ICON.warn} The BLOODLOCK contracts are not deployed in this build.</span>`;
     return;
   }
   ensureGasless();
   if (!account) return;
   // start downloading + initialising the Zama SDK now, so the first fight doesn't wait for it
-  void getFhe(account.network).catch((e) => console.warn("fhe prewarm", e));
+  void prewarmFhe().catch((e) => console.warn("fhe prewarm", e));
   const modeTxt = net === "ranked" ? "RANKED · counts for the ladder + leaderboard" : "PRACTICE · on-chain, unranked";
   const link = (a: string, t: string) => `<a target="_blank" href="https://sepolia.etherscan.io/address/${a}">${t}</a>`;
   if (account.kind === "gasless") {
-    const rel = relayer ? `⛽ gas sponsored by ${link(relayer.address, short(relayer.address))}` : `⚠ relayer unreachable — moves can't be sent on-chain right now`;
+    const rel = relayer ? `${ICON.gas} gas sponsored by ${link(relayer.address, short(relayer.address))}` : `${ICON.warn} relayer unreachable — moves can't be sent on-chain right now`;
     w.innerHTML = `<span><b>${fighterName()}</b> · ${link(account.address, short(account.address))} · EIP-7702 smart account · ${modeTxt}</span><span>${rel}</span>` + (hasInjected() ? `<button class="cw">USE MY WALLET</button>` : "");
     w.querySelector(".cw")?.addEventListener("click", () => connectWallet());
     return;
@@ -464,6 +517,7 @@ function renderWallet() {
   w.querySelector(".cg")?.addEventListener("click", () => {
     account = null;
     chain = null;
+    econ = null;
     renderWallet();
   });
   balanceOf(account).then((b) => {
@@ -477,6 +531,8 @@ async function connectWallet() {
     loading("Connecting…");
     account = await connectInjected();
     chain = new ChainBackend(account, arenaAddresses()!);
+    econ = null;
+    startEconomy();
     toast("Wallet connected — you pay your own gas in this mode");
   } catch (e: any) {
     toast(e?.message || "Could not connect");
@@ -485,6 +541,149 @@ async function connectWallet() {
     renderWallet();
   }
 }
+
+// ------------------------------------------------------------------ confidential economy (cBLOOD) + lobby
+/**
+ * cBLOOD is an ERC-7984 confidential token: the purse in the top bar stays SEALED until the player decrypts it with
+ * their own key (Zama user decryption). Names, presence and challenges live in BloodlockLobby.
+ */
+const SEEN_KEY = "bloodlock.challenges.seen";
+let inboxFrom = 0;
+let inboxBusy = false;
+let challengeTarget: { address: string; name: string } | null = null;
+const WAGERS = [0, 10, 25, 50, 100];
+let wager = clampInt(store.get("bloodlock.wager"), 0, 100);
+if (!WAGERS.includes(wager)) wager = 0;
+
+function startEconomy() {
+  const addrs = economyAddresses();
+  if (!addrs || !account || !chain || econ) return;
+  econ = new Economy(account, chain, addrs);
+  $(".purse").classList.remove("hidden");
+  renderPurse();
+  void econ.ensureStarter();
+  void syncName();
+}
+
+function renderPurse() {
+  const b = $(".purse");
+  const v = econ?.balance;
+  b.classList.toggle("open", v !== null && v !== undefined);
+  $(".pv", b).textContent = v === null || v === undefined ? "SEALED" : String(v);
+  b.querySelector("i")!.innerHTML = v === null || v === undefined ? ICON.lock : ICON.unlock;
+}
+$(".purse").addEventListener("click", async () => {
+  if (!econ) return;
+  const b = $(".purse");
+  if (b.classList.contains("busy")) return;
+  b.classList.add("busy");
+  $(".pv", b).textContent = "DECRYPTING";
+  try {
+    const v = await econ.readBalance();
+    toast(`${v} cBLOOD. Decrypted with your own key: nobody else can read this balance.`, 4200);
+  } catch (e: any) {
+    console.warn(e);
+    toast("Could not decrypt your balance right now");
+  } finally {
+    b.classList.remove("busy");
+    renderPurse();
+  }
+});
+
+/** keep the on-chain name in step with this browser's (once per change) */
+async function syncName() {
+  if (!econ) return;
+  const name = fighterName();
+  if (store.get("bloodlock.name.onchain") === name) return;
+  try {
+    if ((await econ.lobby.names(econ.address)) !== name) await econ.setName(name);
+    store.set("bloodlock.name.onchain", name);
+  } catch (e) {
+    console.warn("name", e);
+  }
+}
+
+/** presence: a sponsored ping every few minutes while in the menus */
+setInterval(() => {
+  if (econ && front === "menu" && !match && document.visibilityState === "visible") void econ.ping();
+}, 180_000);
+
+/** the challenge inbox: Challenged events addressed to me */
+async function pollInbox() {
+  if (!econ || inboxBusy || match || modalOpen || (front !== "menu" && front !== "title")) return;
+  inboxBusy = true;
+  try {
+    const head = (await econ.blockNumber()) - 2; // a load-balanced RPC node may be a block or two behind
+    if (!inboxFrom) inboxFrom = head - 150; // ~30 min back
+    if (inboxFrom > head) return; // no new block yet
+    const list = await econ.inbox(inboxFrom, head);
+    inboxFrom = head + 1;
+    const seen: string[] = JSON.parse(store.get(SEEN_KEY) || "[]");
+    const fresh = list.filter((c) => !seen.includes(c.tx) && head - c.block < 150);
+    if (!fresh.length) return;
+    const c = fresh[fresh.length - 1];
+    store.set(SEEN_KEY, JSON.stringify([...seen, ...fresh.map((x) => x.tx)].slice(-50)));
+    await answerChallenge(c);
+  } catch (e) {
+    console.warn("inbox", e);
+  } finally {
+    inboxBusy = false;
+  }
+}
+setInterval(() => void pollInbox(), 10_000);
+
+async function answerChallenge(c: Challenge) {
+  const prof = await econ!.profiles([c.from]).catch(() => new Map());
+  const who = prof.get(c.from.toLowerCase())?.name || short(c.from);
+  fx.uiSlam();
+  const ok = await ask(
+    "YOU HAVE BEEN CHALLENGED",
+    `${who} challenges you to a ${c.ranked ? "Ranked" : "Practice"} duel${c.wager ? " with a sealed cBLOOD wager" : ""}. Room ${c.room}. The challenge is on-chain; so is your answer.`,
+    "ACCEPT",
+    "DECLINE",
+  );
+  void econ!.answer(c.from, ok);
+  if (!ok) return;
+  net = c.ranked ? "ranked" : "practice";
+  store.set("bloodlock.net", net);
+  renderProfile();
+  pendingRoom = c.room;
+  mode = "versus";
+  if (front !== "menu") enterMenu();
+  openSelect();
+  toast(`Pick your fighter to face ${who}`, 3600);
+}
+
+/** from the leaderboard: pick a fighter, then a room opens and the challenge goes on-chain */
+function challengePlayer(address: string, name: string) {
+  if (!econ) return toast("Your fighter account is still being set up");
+  challengeTarget = { address, name };
+  mode = "versus";
+  openSelect();
+  toast(`Pick your fighter to challenge ${name}`, 3600);
+}
+
+function renderWager() {
+  const el = $(".wageropt");
+  $("b", el).textContent = wager ? `${wager} cBLOOD` : "OFF";
+  $("small", el).textContent = wager
+    ? "your stake is encrypted: your rival never learns it. Winner takes 2 x the smaller stake."
+    : "stake cBLOOD on this duel, sealed with FHE";
+}
+const cycleWager = (dir: number) => {
+  wager = WAGERS[(WAGERS.indexOf(wager) + dir + WAGERS.length) % WAGERS.length];
+  store.set("bloodlock.wager", String(wager));
+  renderWager();
+  fx.uiMove();
+};
+$(".wageropt").addEventListener("cycle", (e) => cycleWager((e as CustomEvent).detail));
+$(".wageropt").addEventListener("click", () => cycleWager(1));
+renderWager();
+$(".findrival").addEventListener("click", () => {
+  boardForChallenge = true;
+  void renderBoard();
+});
+let boardForChallenge = false;
 
 // ------------------------------------------------------------------ modal (replaces window.confirm)
 function ask(title: string, text: string, yes = "CONFIRM", no = "CANCEL") {
@@ -551,6 +750,7 @@ $$(".obnext").forEach((b) =>
     if (obStep === 1) {
       const v = $<HTMLInputElement>(".obname input").value.trim().toUpperCase().replace(/[^A-Z0-9_ .-]/g, "");
       store.set(NAME_KEY, v || "FIGHTER");
+      void syncName();
     }
     obGo(obStep + 1);
   }),
@@ -688,7 +888,15 @@ $(".go", $(".stylestep")).addEventListener("click", async () => {
     go("scr-ladder");
   } else {
     $(".vsstatus").innerHTML = "";
+    resetRoomCard();
+    renderWager();
     go("scr-versus");
+    if (challengeTarget) $(".hostbtn").click();
+    else if (pendingRoom) {
+      $<HTMLInputElement>(".code").value = pendingRoom;
+      pendingRoom = "";
+      $(".joinbtn").click();
+    }
   }
 });
 
@@ -753,6 +961,31 @@ $(".code").addEventListener("input", (e) => {
   const i = e.target as HTMLInputElement;
   i.value = i.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 });
+/** send the on-chain challenge, then watch for the answer while the room waits */
+async function watchAnswer(t: { address: string; name: string }, code: string, r: Room) {
+  try {
+    const from = await econ!.blockNumber();
+    await econ!.challenge(t.address, code, net === "ranked", wager > 0);
+    if (room !== r) return;
+    $(".rwt").textContent = `challenge sent to ${t.name}: waiting for an answer…`;
+    for (let k = 0; k < 60 && room === r && !r.connected; k++) {
+      await sleep(8000);
+      const a = (await econ!.answers(from).catch(() => [])).find((x) => x.to.toLowerCase() === t.address.toLowerCase());
+      if (a && room === r && !r.connected) {
+        $(".rwt").textContent = a.accepted ? `${t.name} accepted: joining…` : `${t.name} declined. The room stays open for anyone with the code.`;
+        if (!a.accepted) return;
+      }
+    }
+  } catch (e: any) {
+    if (room === r) $(".rwt").textContent = `could not send the challenge: ${e?.shortMessage || e?.message || e}`;
+  }
+}
+const inviteUrl = (code: string) => `${location.origin}${location.pathname}?room=${code}`;
+function resetRoomCard() {
+  $(".roomcard").classList.add("hidden");
+  $(".hostbtn").classList.remove("hidden");
+  $(".roomwait").classList.remove("ok");
+}
 $(".hostbtn").addEventListener("click", async () => {
   const st = $(".vsstatus");
   try {
@@ -760,12 +993,48 @@ $(".hostbtn").addEventListener("click", async () => {
     room = new Room();
     st.textContent = "Opening a room…";
     const code = await room.host();
-    st.innerHTML = `Share this code with your opponent<span class="big">${code}</span>waiting for them to join…`;
+    st.textContent = "";
+    $(".roomcode").textContent = code;
+    $(".rwt").textContent = "waiting for your rival to join…";
+    $(".hostbtn").classList.add("hidden");
+    $(".roomcard").classList.remove("hidden");
+    nav.focus($(".copycode"), false);
+    fx.uiSlam();
+    if (challengeTarget && econ) {
+      const t = challengeTarget;
+      challengeTarget = null;
+      $(".rwt").textContent = `sending your challenge to ${t.name} on-chain…`;
+      void watchAnswer(t, code, room);
+    }
     await room.waitForGuest();
+    $(".roomwait").classList.add("ok");
+    $(".rwt").textContent = "rival connected";
     await versusHandshake(room);
   } catch (e: any) {
-    st.textContent = "⚠ " + (e?.message || e);
+    resetRoomCard();
+    st.textContent = String(e?.message || e);
   }
+});
+async function copyText(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    toast(text, 6000);
+  }
+}
+$(".copycode").addEventListener("click", () => copyText($(".roomcode").textContent || "", "Room code copied"));
+$(".sharelink").addEventListener("click", async () => {
+  const code = $(".roomcode").textContent || "";
+  const url = inviteUrl(code);
+  if (navigator.share) {
+    try {
+      return await navigator.share({ title: "BLOODLOCK", text: `Fight me in BLOODLOCK. Room ${code}`, url });
+    } catch {
+      /* closed the share sheet */
+    }
+  }
+  void copyText(url, "Invite link copied");
 });
 $(".joinbtn").addEventListener("click", async () => {
   const st = $(".vsstatus");
@@ -778,7 +1047,7 @@ $(".joinbtn").addEventListener("click", async () => {
     await room.join(code);
     await versusHandshake(room);
   } catch (e: any) {
-    st.textContent = "⚠ " + (e?.message || e);
+    st.textContent = String(e?.message || e);
   }
 });
 
@@ -786,10 +1055,12 @@ async function versusHandshake(r: Room) {
   const st = $(".vsstatus");
   const be = backend();
   const helloP = r.next("hello", 20000);
-  r.send({ t: "hello", fighter: pick, address: account?.address, ranked: be.kind === "ranked", name: fighterName() });
+  // only *whether* I wager crosses the wire: the amount goes to the vault encrypted
+  const myWager = econ ? wager : 0;
+  r.send({ t: "hello", fighter: pick, address: account?.address, ranked: be.kind === "ranked", name: fighterName(), wager: myWager > 0 });
   const hello = await helloP;
   if (hello.ranked !== (be.kind === "ranked")) {
-    st.textContent = "⚠ One of you is in Practice and the other in Ranked — both pick the same mode.";
+    st.textContent = "One of you is in Practice and the other in Ranked — both pick the same mode.";
     return;
   }
   const mySide: 0 | 1 = r.isHost ? 0 : 1;
@@ -813,7 +1084,20 @@ async function versusHandshake(r: Room) {
   const defs = mySide === 0 ? [FIGHTERS[pick], FIGHTERS[hello.fighter]] : [FIGHTERS[hello.fighter], FIGHTERS[pick]];
   const rival = hello.name || (hello.address ? short(hello.address) : "RIVAL");
   const tags: [string, string] = mySide === 0 ? [fighterName(), rival] : [rival, fighterName()];
-  await runMatch({ mode: "pvp", backend: be, defs, mySide, matchId: Promise.resolve(matchId), maxHp: [100, 100], style, room: r, tags });
+  // the sealed stake lands in the background while the fight starts
+  const staked = myWager > 0 && econ ? econ.stake(matchId, myWager).then(() => true, (e) => (console.warn("stake", e), false)) : Promise.resolve(false);
+  await runMatch({
+    mode: "pvp",
+    backend: be,
+    defs,
+    mySide,
+    matchId: Promise.resolve(matchId),
+    maxHp: [100, 100],
+    style,
+    room: r,
+    tags,
+    wager: { mine: myWager, theirs: !!hello.wager, staked },
+  });
 }
 
 // ------------------------------------------------------------------ VS screen
@@ -889,6 +1173,7 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   loading(null);
   hideVs();
   front = "match";
+  fx.music("fight");
   applyTouch();
   onMatch?.(m);
   const saver = setup.mode === "pvp" ? 0 : window.setInterval(() => saveSession(m, setup), 2000);
@@ -902,6 +1187,7 @@ async function runMatch(setup: any, onMatch?: (m: Match) => void) {
   match = null;
   matchSetup = null;
   front = "menu";
+  fx.music("menu");
   if (setup.mode === "training") {
     // the training room is an unranked on-chain match: close it in the background
     (be as ChainBackend).closeInBackground(setup.matchId);
@@ -1130,6 +1416,15 @@ async function startTraining() {
     { text: () => `Land a <b>kick</b> — ${k("L", "KICK")}`, done: (e) => e.e === "land" && e.kind === "kick" && !e.blocked },
     { text: () => `Launch them with an <b>uppercut</b> — ${k("U", "UPPER")}`, done: (e) => e.e === "land" && e.kind === "upper" && !e.blocked },
     {
+      text: () =>
+        touchOn()
+          ? "Flick the stick <b>up and sideways</b> to <b>somersault</b> (straight up jumps)"
+          : nav.device === "pad"
+            ? "Push <b>up and sideways</b> to <b>somersault</b> (straight up jumps)"
+            : "<kbd>W</kbd> + <kbd>A</kbd> or <kbd>D</kbd>: <b>front or back flip</b> (<kbd>W</kbd> alone jumps)",
+      done: (e) => e.e === "air" && e.kind !== "jump",
+    },
+    {
       text: () => `Here it comes — hold ${touchOn() ? "<b>BLOCK</b>" : "<kbd>S</kbd>"} to <b>block</b>`,
       setup: (m) => m.ai && (m.ai.drill = "attack"),
       done: (e) => e.e === "blocked",
@@ -1141,7 +1436,7 @@ async function startTraining() {
     },
     { text: () => `Power two: <b>${FIGHTERS[pick].powers[1].name}</b> — ${k("O", "P2")}`, done: (e) => e.e === "cast" && e.kind === "p2" },
     {
-      text: () => `Your meter is full. Press ${k("SPACE", "🔒")} for a <b>Secret Commit</b>: pick a style, set a Rage bet, SEAL`,
+      text: () => `Your meter is full. Press ${k("SPACE", "the padlock button")} for a <b>Secret Commit</b>: pick a style, set a Rage bet, SEAL`,
       setup: (m) => {
         m.me.meter = 100;
         m.commitsLeft = [3, 3];
@@ -1233,9 +1528,9 @@ async function renderResult() {
   const me = setup.mySide as 0 | 1;
   $(".resultsub").innerHTML =
     `<div class="resultrounds"><span class="${result.won ? "w" : "l"}">ROUNDS ${result.wins[me]} – ${result.wins[1 - me]}</span><span>SECRET COMMITS ${result.commits.length}</span>${
-      result.txs.length || (chain?.hashes.length ?? 0) ? `<span>⛓ ${setup.backend.hashes?.length ?? result.txs.length} TX</span>` : ""
+      result.txs.length || (chain?.hashes.length ?? 0) ? `<span>${ICON.chain} ${setup.backend.hashes?.length ?? result.txs.length} TX</span>` : ""
     }</div><div style="margin-top:10px">${sub}</div>`;
-  $(".again").textContent = setup.mode === "ladder" ? (result.won ? "NEXT FLOOR" : "NEW RUN") : "MENU";
+  $(".again").textContent = setup.mode === "ladder" ? (result.won ? "NEXT FLOOR" : "NEW RUN") : "NEW DUEL";
   const hashes: string[] = setup.backend.hashes?.length ? setup.backend.hashes : result.txs;
   $(".txs").innerHTML = hashes.length
     ? `On-chain proof (${hashes.length} tx${account?.kind === "gasless" ? ", all gas sponsored" : ""}): ${hashes
@@ -1250,7 +1545,7 @@ async function renderResult() {
     who: c.attacker === me ? "YOU" : "RIVAL",
     round: c.round,
     me: `${moveName(c.myMove)} ×${c.myBet}`,
-    opp: c.oppMove !== undefined ? `${moveName(c.oppMove)} ×${c.oppBet}` : "🔒",
+    opp: c.oppMove !== undefined ? `${moveName(c.oppMove)} ×${c.oppBet}` : ICON.lock + " sealed",
     c,
   }));
   const table = (rs: typeof rows) =>
@@ -1262,9 +1557,12 @@ async function renderResult() {
       })
       .join("")}</table>`;
   $(".revealtable").innerHTML = rows.length ? table(rows) : `<div class="txs">No Secret Commits this match.</div>`;
+  void payouts(result, setup);
   if (setup.backend.revealHistory && result.matchId && rows.length) {
-    $(".revealtable").insertAdjacentHTML("beforeend", `<div class="txs">Decrypting every sealed move from the public reveal…</div>`);
+    $(".revealtable").insertAdjacentHTML("beforeend", `<div class="txs reveal-wait">Settling the match on-chain, then decrypting every sealed move from the public reveal…</div>`);
     try {
+      await result.settled;
+      if (lastResult?.result !== result) return;
       const hist = await setup.backend.revealHistory(result.matchId);
       hist.forEach((h: any, i: number) => {
         if (!rows[i]) return;
@@ -1272,11 +1570,63 @@ async function renderResult() {
         const ob = me === 0 ? h.b2 : h.b1;
         rows[i].opp = `${moveName(opp)} ×${ob}`;
       });
-      $(".revealtable").innerHTML = table(rows) + `<div class="txs">✔ Every Secret Commit above was decrypted from the chain after the match — anyone can re-check it.</div>`;
+      $(".revealtable").innerHTML = table(rows) + `<div class="txs">${ICON.check} Every Secret Commit above was decrypted from the chain after the match — anyone can re-check it.</div>`;
     } catch (e) {
       console.warn(e);
     }
   }
+}
+
+/** after the match settles: claim a Ranked reward, settle a sealed wager; amounts decrypted with my own key */
+async function payouts(result: MatchResult, setup: any) {
+  if (!econ || !result.matchId || setup.mode === "training") return;
+  const id = result.matchId;
+  const line = (cls: string, html: string) => {
+    let el = document.querySelector<HTMLElement>(`.payout.${cls}`);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = `payout ${cls}`;
+      $(".resultsub").appendChild(el);
+    }
+    el.innerHTML = html;
+  };
+  const w = setup.wager as { mine: number; theirs: boolean; staked: Promise<boolean> } | undefined;
+  const wagered = !!w && (w.mine > 0 || w.theirs);
+  const ranked = setup.backend.kind === "ranked";
+  if (!wagered && !(ranked && result.won)) return;
+  if (wagered) line("wg", `${ICON.lock} Sealed wager: settling once the match is final on-chain…`);
+  if (ranked && result.won) line("rw", `${ICON.lock} cBLOOD reward: waiting for the match to settle…`);
+  await result.settled;
+  if (lastResult?.result !== result) return;
+  if (ranked && result.won)
+    void (async () => {
+      try {
+        line("rw", `${ICON.dice} cBLOOD reward: rolling the encrypted bonus…`);
+        const r = await econ!.claimReward(setup.mode === "pvp", id);
+        line("rw", `${ICON.unlock} <b>+${r.amount} cBLOOD</b> reward: ${r.base} base + ${r.amount - r.base} sealed bonus (FHE randomness), decrypted with your key`);
+        renderPurse();
+      } catch (e: any) {
+        line("rw", `${ICON.warn} reward: ${e?.shortMessage || e?.message || e}`);
+      }
+    })();
+  if (wagered)
+    void (async () => {
+      try {
+        await w!.staked;
+        // the winner (side 0 on a draw) sends the payout; the other side reads it
+        const leader = result.draw ? setup.mySide === 0 : result.won;
+        const pot = await econ!.settle(id, leader);
+        line(
+          "wg",
+          pot === 0
+            ? `${ICON.unlock} Sealed wager: nothing was matched, every stake went home`
+            : `${ICON.unlock} Sealed wager: pot of <b>${pot} cBLOOD</b> ${result.won ? "is yours" : "went to your rival"}. Neither stake was ever public.`,
+        );
+        renderPurse();
+      } catch (e: any) {
+        line("wg", `${ICON.warn} wager: ${e?.shortMessage || e?.message || e}`);
+      }
+    })();
 }
 
 $(".again").addEventListener("click", async () => {
@@ -1289,7 +1639,10 @@ $(".again").addEventListener("click", async () => {
   } else {
     room?.close();
     room = null;
-    enterMenu();
+    history.length = 0;
+    history.push("scr-main");
+    mode = "versus";
+    openSelect();
   }
 });
 $(".home").addEventListener("click", () => {
@@ -1301,7 +1654,7 @@ $(".share").addEventListener("click", () => {
   if (!lastResult) return;
   const { result, setup } = lastResult;
   const me = setup.mySide;
-  const grid = result.commits.map((c) => (c.outcome === 0 ? "⬜" : c.outcome === (me === 0 ? 2 : 1) ? "🟥" : "⬛")).join("");
+  const grid = result.commits.map((c) => (c.outcome === 0 ? "draw" : c.outcome === (me === 0 ? 2 : 1) ? "won" : "lost")).join(" / ");
   const line =
     setup.mode === "ladder"
       ? `${result.won ? "Cleared" : "Fell on"} ${FLOORS[setup.floor].split("—")[0].trim()} of the BLOODLOCK ladder as ${setup.defs[0].name} (${result.wins[0]}–${result.wins[1]})`
@@ -1312,27 +1665,42 @@ $(".share").addEventListener("click", () => {
 
 // ------------------------------------------------------------------ leaderboard
 async function renderBoard() {
+  const challenging = boardForChallenge;
+  boardForChallenge = false;
   go("scr-board");
   const b = $(".board");
   const addrs = arenaAddresses();
   if (!addrs) {
-    b.innerHTML = `<div style="padding:16px">The Ranked contracts aren't deployed in this build yet.</div>`;
+    b.innerHTML = `<div style="padding:16px">The BLOODLOCK contracts aren't deployed in this build yet.</div>`;
     return;
   }
-  b.innerHTML = `<div style="padding:16px">Reading the chain…</div>`;
+  b.innerHTML = `<div style="padding:16px">${challenging ? "Finding fighters to challenge…" : "Reading the chain…"}</div>`;
   try {
     const rp = new JsonRpcProvider(SEPOLIA_RPC, SEPOLIA_CHAIN_ID, { staticNetwork: true });
-    const rows = await leaderboard(new Contract(addrs.ladder, LADDER_ABI, rp), new Contract(addrs.versus, VERSUS_ABI, rp), new Contract(addrs.moveLog, MOVELOG_ABI, rp));
-    b.innerHTML = rows.length
-      ? `<table><tr><th>#</th><th>FIGHTER</th><th>LADDER</th><th>CLEARS</th><th>PVP</th></tr>${rows
-          .map(
-            (r, i) =>
-              `<tr class="${account && r.address.toLowerCase() === account.address.toLowerCase() ? "me" : ""}"><td>${i + 1}</td><td>${account && r.address.toLowerCase() === account.address.toLowerCase() ? `<span class="name">${fighterName()}</span> ` : ""}${short(r.address)}</td><td>${r.bestFloor ? `Floor ${r.bestFloor}` : "-"}</td><td>${r.clears}</td><td>${r.wins}W ${r.losses}L</td></tr>`,
-          )
+    const extra = econ ? await econ.namedPlayers().catch(() => []) : [];
+    const rows = await leaderboard(new Contract(addrs.ladder, LADDER_ABI, rp), new Contract(addrs.versus, VERSUS_ABI, rp), new Contract(addrs.moveLog, MOVELOG_ABI, rp), extra);
+    const prof = econ ? await econ.profiles(rows.map((r) => r.address)).catch(() => new Map()) : new Map();
+    const now = Date.now() / 1000;
+    const me = account?.address.toLowerCase();
+    const named = (a: string) => !!prof.get(a.toLowerCase())?.name || a.toLowerCase() === me;
+    const list = challenging
+      ? [...rows].sort((x, y) => (prof.get(y.address.toLowerCase())?.seen ?? 0) - (prof.get(x.address.toLowerCase())?.seen ?? 0))
+      : rows.filter((r) => r.bestFloor || r.clears || r.wins || r.losses || named(r.address));
+    b.innerHTML = list.length
+      ? `${challenging ? `<div class="bhint">${ICON.swords} Pick a fighter. Your challenge is sent on-chain; a green dot means they were around in the last 10 minutes.</div>` : ""}<table><tr><th>#</th><th>FIGHTER</th><th>LADDER</th><th>CLEARS</th><th>PVP</th><th></th></tr>${list
+          .map((r, i) => {
+            const a = r.address.toLowerCase();
+            const p = prof.get(a);
+            const mine = a === me;
+            const name = mine ? fighterName() : p?.name || "";
+            const live = p?.seen && now - p.seen < 600;
+            return `<tr class="${mine ? "me" : ""}"><td>${i + 1}</td><td><div class="who"><span class="on ${live ? "live" : ""}"></span><b>${name || short(r.address)}</b>${name ? `<small>${short(r.address)}</small>` : ""}</div></td><td>${r.bestFloor ? `Floor ${r.bestFloor}` : "-"}</td><td>${r.clears}</td><td>${r.wins}W ${r.losses}L</td><td>${mine || !econ ? "" : `<button class="chal" data-addr="${r.address}" data-name="${(name || short(r.address)).replace(/"/g, "")}">${ICON.swords} CHALLENGE</button>`}</td></tr>`;
+          })
           .join("")}</table>`
-      : `<div style="padding:16px">No ranked fights yet. Be the first.</div>`;
+      : `<div style="padding:16px">No fighters yet. Be the first.</div>`;
+    b.querySelectorAll<HTMLButtonElement>(".chal").forEach((btn) => btn.addEventListener("click", () => challengePlayer(btn.dataset.addr!, btn.dataset.name!)));
   } catch (e: any) {
-    b.innerHTML = `<div style="padding:16px">⚠ ${e?.message || e}</div>`;
+    b.innerHTML = `<div style="padding:16px">${ICON.warn} ${e?.message || e}</div>`;
   }
 }
 
@@ -1433,5 +1801,8 @@ renderProfile();
   nav,
   match: () => match,
   portraits: () => Object.keys(portraits).length,
+  account: () => account?.address,
+  hud,
+  fx,
 };
 void boot();

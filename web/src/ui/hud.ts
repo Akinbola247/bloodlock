@@ -1,5 +1,6 @@
 import { MAX_BET, MAX_RAGE, MOVE_NAMES, COMMITS } from "../chain/rules";
 import type { TxEvent } from "../chain/backend";
+import { ICON, STYLE_ICON } from "./icons";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector<T>(sel)!;
 
@@ -16,6 +17,13 @@ export class Hud {
   private last = new Map<string, string | number>();
   private chainCount = 0;
   private chainRows = new Map<number, HTMLElement>();
+  constructor() {
+    // static icons in the markup (index.html carries data-icon placeholders)
+    document.querySelectorAll<HTMLElement>("[data-icon]").forEach((el) => {
+      const k = el.dataset.icon as keyof typeof ICON;
+      if (ICON[k]) el.innerHTML = ICON[k];
+    });
+  }
   private changed(key: string, v: string | number) {
     if (this.last.get(key) === v) return false;
     this.last.set(key, v);
@@ -73,7 +81,7 @@ export class Hud {
     if (!this.changed(`r${i}`, rage ?? -1)) return;
     const el = $(`.s${i} .rage`, this.root);
     if (rage === null) {
-      el.innerHTML = `<span>RAGE</span> <b>🔒 sealed</b>`;
+      el.innerHTML = `<span>RAGE</span> <b class="sealedtag">${ICON.lock} SEALED</b>`;
       return;
     }
     el.innerHTML = `<span>RAGE</span>` + Array.from({ length: MAX_RAGE }, (_, k) => `<i class="${k < rage ? "on" : ""}"></i>`).join("");
@@ -88,7 +96,7 @@ export class Hud {
   /** Secret Commits left (padlocks) */
   setCommits(i: number, left: number) {
     if (!this.changed(`c${i}`, left)) return;
-    $(`.s${i} .commits`, this.root).innerHTML = Array.from({ length: COMMITS }, (_, k) => `<i class="${k < left ? "on" : ""}">🔒</i>`).join("");
+    $(`.s${i} .commits`, this.root).innerHTML = Array.from({ length: COMMITS }, (_, k) => `<i class="${k < left ? "on" : ""}">${ICON.lock}</i>`).join("");
   }
 
   /** my two powers with their keys; cooldown is the fraction still to wait (0 = ready) */
@@ -170,7 +178,10 @@ export class Hud {
     const list = $(".chainlist", box);
     let row = this.chainRows.get(e.id);
     if (!row) {
-      row = document.createElement("div");
+      const a = document.createElement("a");
+      a.target = "_blank";
+      a.rel = "noopener";
+      row = a;
       list.prepend(row);
       this.chainRows.set(e.id, row);
       while (list.children.length > 4) {
@@ -180,11 +191,13 @@ export class Hud {
       }
     }
     if (e.state === "mined") this.chainCount++;
-    const icon = { signing: "✍", relayed: "⛓", mined: "✔", failed: "✖" }[e.state];
+    const icon = { signing: ICON.sign, relayed: ICON.relay, mined: ICON.check, failed: ICON.cross }[e.state];
+    const word = { signing: "signing", relayed: "in mempool", mined: "mined", failed: "failed" }[e.state];
     row.className = `tx ${e.state}`;
-    row.innerHTML = `<b>${icon}</b> ${e.label}${e.hash ? ` <code>${e.hash.slice(0, 8)}…</code>` : ""}`;
+    if (e.hash) (row as HTMLAnchorElement).href = `https://sepolia.etherscan.io/tx/${e.hash}`;
+    row.innerHTML = `<i>${icon}</i><span class="tl">${e.label}</span><span class="ts">${word}</span>${e.hash ? `<code>${e.hash.slice(0, 6)}…${e.hash.slice(-4)}</code>` : "<code></code>"}`;
     if (e.error) row.title = e.error;
-    $(".chainhead", box).innerHTML = `⛓ <b>${this.chainCount}</b> on-chain${gasless ? " · gas sponsored" : ""}`;
+    $(".chainhead", box).innerHTML = `<span class="live"></span><b>SEPOLIA</b><span class="cnt">${this.chainCount} tx</span>${gasless ? `<span class="gas">${ICON.gas} sponsored</span>` : ""}`;
   }
 
   // ------------------------------------------------------------------ training checklist
@@ -211,22 +224,27 @@ export class Hud {
    */
   pickCommit(role: CommitRole, rage: number, seconds: number, who: string): Promise<{ move: number; bet: number }> {
     const el = this.clashEl;
-    el.classList.remove("hidden");
+    el.classList.remove("hidden", "sealing", "revealed");
     el.classList.toggle("counter", role === "counter");
-    $(".clashtitle", el).textContent = role === "attack" ? "SECRET COMMIT" : "COUNTER IT";
+    // restart the entrance animations
+    const band = $(".cx-band", el);
+    band.style.animation = "none";
+    void band.offsetWidth;
+    band.style.animation = "";
+    $(".clashtitle", el).innerHTML = role === "attack" ? "SECRET <em>COMMIT</em>" : "COUNTER <em>IT</em>";
     $(".clashsub", el).innerHTML =
       role === "attack"
-        ? "Seal the style you will unleash. Nobody — not your rival, not the chain — can see it."
-        : `<b>${who}</b> sealed a Secret Commit. Read it and seal the counter — or eat the full hit.`;
+        ? "Seal the style you will unleash. Encrypted before it leaves this device: nobody can see it."
+        : `<b>${who}</b> sealed a Secret Commit. Read it, seal the counter, and the hit reverses.`;
     $(".clashstage", el).textContent = "";
-    $(".clashreveal", el).textContent = "";
+    $(".clashreveal", el).innerHTML = "";
+    this.steps(-1);
     const moves = [...el.querySelectorAll<HTMLButtonElement>(".moves button")];
     moves.forEach((b, k) => {
       b.querySelector("small")!.textContent = role === "attack" ? STYLE_DESC[k] : ["beats GRAB", "beats EVADE", "beats STRIKE"][k];
     });
     const betsEl = $(".bets", el);
-    betsEl.innerHTML = Array.from({ length: MAX_BET + 1 }, (_, b) => `<button data-bet="${b}" ${b > rage ? "disabled" : ""}>${b}</button>`).join("");
-    $(".ragehave", el).textContent = `you have ${rage}`;
+    betsEl.innerHTML = Array.from({ length: MAX_BET + 1 }, (_, b) => `<button data-bet="${b}" ${b > rage ? "disabled" : ""} aria-label="bet ${b}"><span>${b}</span></button>`).join("");
     const seal = $<HTMLButtonElement>(".seal", el);
     seal.disabled = false;
     moves.forEach((b) => (b.disabled = false));
@@ -234,35 +252,52 @@ export class Hud {
       bet = 0;
     const refresh = () => {
       moves.forEach((b) => b.classList.toggle("on", Number(b.dataset.move) === move));
-      betsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.classList.toggle("on", Number(b.dataset.bet) === bet));
+      betsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+        const v = Number(b.dataset.bet);
+        b.classList.toggle("on", v === bet);
+        b.classList.toggle("fill", v > 0 && v < bet);
+      });
+      $(".ragehave", el).textContent = bet ? `+${8 * bet} dmg · ${rage - bet} of ${rage} Rage left` : `${rage} Rage · no bet`;
     };
     refresh();
     return new Promise((res) => {
       const bar = $(".clashtimer div", el);
       const secs = $(".clashsecs", el);
       const t0 = performance.now();
+      let lastS = -1;
       const finish = () => {
         clearInterval(tick);
         cleanup();
         if (move < 0) move = Math.floor(Math.random() * 3);
+        refresh();
         seal.disabled = true;
         moves.forEach((b) => (b.disabled = true));
+        el.classList.add("sealing");
+        this.steps(0);
         res({ move, bet });
       };
       const tick = setInterval(() => {
         const left = 1 - (performance.now() - t0) / (seconds * 1000);
-        bar.style.width = `${Math.max(0, left * 100)}%`;
-        secs.textContent = `${Math.max(0, Math.ceil(left * seconds))}s`;
+        bar.style.transform = `scaleX(${Math.max(0, left)})`;
+        const sNow = Math.max(0, Math.ceil(left * seconds));
+        if (sNow !== lastS) {
+          lastS = sNow;
+          secs.textContent = String(sNow);
+          el.classList.toggle("hurry", sNow <= 3);
+          if (sNow <= 3 && sNow > 0) this.onTick?.();
+        }
         if (left <= 0) finish();
       }, 50);
       const onMove = (e: Event) => {
         move = Number((e.currentTarget as HTMLElement).dataset.move);
+        this.onPick?.();
         refresh();
       };
       const onBet = (e: Event) => {
         const t = (e.target as HTMLElement).closest("button");
         if (t?.dataset.bet) {
           bet = Number(t.dataset.bet);
+          this.onPick?.();
           refresh();
         }
       };
@@ -270,15 +305,20 @@ export class Hud {
         const k: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, KeyJ: 0, KeyK: 1, KeyL: 2 };
         if (e.code in k) {
           move = k[e.code];
+          this.onPick?.();
           refresh();
         }
         if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
           move = move < 0 ? (e.code === "ArrowLeft" ? 2 : 0) : (move + (e.code === "ArrowLeft" ? 2 : 1)) % 3;
+          this.onPick?.();
           refresh();
         }
         if (e.code === "ArrowUp") bet = Math.min(rage, MAX_BET, bet + 1);
         if (e.code === "ArrowDown") bet = Math.max(0, bet - 1);
-        if (e.code === "ArrowUp" || e.code === "ArrowDown") refresh();
+        if (e.code === "ArrowUp" || e.code === "ArrowDown") {
+          this.onPick?.();
+          refresh();
+        }
         if ((e.code === "Enter" || e.code === "Space") && move >= 0) {
           e.preventDefault();
           finish();
@@ -286,7 +326,7 @@ export class Hud {
       };
       const onSeal = () => {
         if (move < 0) {
-          $(".clashstage", el).textContent = "pick one first";
+          $(".clashstage", el).textContent = "Pick a style first";
           return;
         }
         finish();
@@ -303,17 +343,48 @@ export class Hud {
       };
     });
   }
+  /** UI sound hooks (set by the match) */
+  onPick?: () => void;
+  onTick?: () => void;
 
-  clashStage(msg: string) {
-    $(".clashstage", this.clashEl).textContent = msg;
+  /** step tracker after SEAL: -1 none, 0 encrypt, 1 relay, 2 on-chain, 3 rival, 4 decrypt, 5 all done */
+  private steps(now: number) {
+    this.clashEl.querySelectorAll<HTMLElement>(".cx-steps .st").forEach((st) => {
+      const k = Number(st.dataset.st);
+      st.classList.toggle("done", k < now);
+      st.classList.toggle("now", k === now);
+    });
   }
 
-  clashReveal(html: string) {
-    $(".clashreveal", this.clashEl).innerHTML = html;
+  /** progress from the chain backend: the message drives the step tracker; the text goes under the band */
+  clashStage(msg: string) {
+    const m = msg.toLowerCase();
+    const step = /decrypt|kms/.test(m) ? 4 : /rival|waiting/.test(m) ? 3 : /mining|mined/.test(m) ? 2 : /signing|relay|retry|catching up/.test(m) ? 1 : /encrypt/.test(m) ? 0 : -2;
+    if (step >= -1) this.steps(step);
+    $(".clashstage", this.clashEl).textContent = msg.replace(/^⚠\s*/, "");
+  }
+
+  /** the face-off: my sealed choice vs the rival's (or a padlock while it stays sealed) */
+  clashReveal(r: { me: { move: number; bet: number }; opp?: { move: number; bet: number }; winner: "me" | "opp" | "none"; head: string; sub: string }) {
+    const el = this.clashEl;
+    this.steps(5);
+    el.classList.remove("sealing");
+    el.classList.add("revealed");
+    const card = (who: string, c: { move: number; bet: number } | undefined, cls: string) =>
+      c
+        ? `<div class="rv-card ${cls}"><span class="gl">${STYLE_ICON[c.move] ?? ICON.lock}</span><div><small>${who}</small><b>${MOVE_NAMES[c.move] ?? "?"}</b><em>BET ${c.bet}</em></div></div>`
+        : `<div class="rv-card ${cls} sealed"><span class="gl">${ICON.lock}</span><div><small>${who}</small><b>SEALED</b><em>until the match ends</em></div></div>`;
+    const tone = r.winner === "me" ? "gold" : r.winner === "opp" ? "red" : "";
+    $(".clashreveal", el).innerHTML =
+      card("YOU", r.me, r.winner === "me" ? "win" : r.winner === "opp" ? "lose" : "") +
+      `<div class="rv-mid ${tone}"><b>${r.head}</b><small>${r.sub}</small></div>` +
+      card("RIVAL", r.opp, `opp ${r.winner === "opp" ? "win" : r.winner === "me" ? "lose" : ""}`);
+    $(".clashstage", el).textContent = "";
   }
 
   hideClash() {
     this.clashEl.classList.add("hidden");
+    this.clashEl.classList.remove("sealing", "revealed", "hurry");
   }
 }
 

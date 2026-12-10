@@ -53,7 +53,8 @@ export class Pad {
     if (b(12) || ay < -0.55) want.add("ArrowUp");
     const map = ctx === "fight" ? FIGHT : UI;
     for (const k in map) if (b(Number(k))) want.add(map[k]);
-    if (ctx === "fight") want.delete("ArrowUp");
+    // in a fight, up is the jump key (W), so the D-pad never drives the Secret Commit bet by accident
+    if (ctx === "fight" && want.delete("ArrowUp")) want.add("KeyW");
 
     if (want.size && !this.any) this.onActive?.();
     this.any = want.size > 0;

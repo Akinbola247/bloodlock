@@ -1,7 +1,8 @@
 import type { AttackKind } from "./fighter";
 
 /** Keyboard + on-screen touch pad. Attacks are edge-triggered and buffered for one frame.
- *  J jab · K cross · L kick · U uppercut · I power 1 · O power 2 · Space Secret Commit (meter full). */
+ *  J jab · K cross · L kick · U uppercut · I power 1 · O power 2 · Space Secret Commit (meter full) ·
+ *  W jump (with A/D: front or back flip; any strike in the air is a flying kick) · S+L sweep. */
 export class Input {
   left = false;
   right = false;
@@ -16,6 +17,8 @@ export class Input {
   }
   private pressed: AttackKind[] = [];
   private commitPressed = false;
+  private jumpPressed = false;
+  private stickUp = false;
   /** everything the player did this frame, for the training checklist and the on-chain move log */
   onAction?: (a: string) => void;
   enabled = true;
@@ -29,6 +32,7 @@ export class Input {
       if (e.code === "KeyD" || e.code === "ArrowRight") this.right = true;
       if (e.code === "KeyS" || e.code === "ArrowDown") this.block = true;
       if (!e.repeat && map[e.code]) this.pressed.push(map[e.code]);
+      if (!e.repeat && (e.code === "KeyW" || e.code === "ArrowUp") && this.enabled) this.jumpPressed = true;
       if (!e.repeat && e.code === "Space" && this.enabled) {
         this.commitPressed = true;
         e.preventDefault();
@@ -66,7 +70,15 @@ export class Input {
         knob.style.transform = `translate(${Math.cos(a) * r * 34}px, ${Math.sin(a) * r * 34}px)`;
         const l = dx < -14,
           rt = dx > 14,
-          bl = dy > 24 && Math.abs(dy) > Math.abs(dx) * 0.7;
+          bl = dy > 24 && Math.abs(dy) > Math.abs(dx) * 0.7,
+          upNow = dy < -28 && Math.abs(dy) > Math.abs(dx) * 0.55;
+        // flick the stick up to jump; up-and-toward / up-and-away somersaults
+        if (upNow && !this.stickUp) {
+          this.jumpPressed = true;
+          buzz(10);
+        }
+        this.stickUp = upNow;
+        stick.classList.toggle("u", upNow);
         if (l !== this.left || rt !== this.right) buzz(4);
         this.left = l;
         this.right = rt;
@@ -92,7 +104,8 @@ export class Input {
       const up = (e: PointerEvent) => {
         if (e.pointerId !== id) return;
         id = -1;
-        stick.classList.remove("on", "l", "r", "d");
+        stick.classList.remove("on", "l", "r", "d", "u");
+        this.stickUp = false;
         knob.style.transform = "";
         this.left = this.right = this.stickBlock = false;
       };
@@ -140,6 +153,12 @@ export class Input {
     return this.pressed.shift();
   }
 
+  takeJump() {
+    const j = this.jumpPressed;
+    this.jumpPressed = false;
+    return j;
+  }
+
   takeCommit() {
     const c = this.commitPressed;
     this.commitPressed = false;
@@ -149,6 +168,7 @@ export class Input {
   clear() {
     this.pressed.length = 0;
     this.commitPressed = false;
+    this.jumpPressed = false;
   }
 
   /** drop every held direction (pause, losing focus) so nothing stays stuck down */

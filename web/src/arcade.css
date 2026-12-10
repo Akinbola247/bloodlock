@@ -194,6 +194,14 @@ body.no3dlogo .tfallback { display: block; }
 .code.foc { border-color: #ffd27a; }
 .vsstatus { position: absolute; left: 50%; bottom: 18vh; transform: translateX(-50%); width: min(600px, 90vw); font-size: 13px; color: #cfc4bf; text-align: center; }
 .vsstatus .big { font-family: var(--display); font-size: 48px; color: #fff; letter-spacing: .3em; display: block; }
+.roomcard { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; animation: cxin .3s ease-out both; }
+.roomcard small { font-family: var(--display); letter-spacing: .24em; font-size: 11px; color: var(--gold); }
+.roomcode { font-family: var(--display); font-size: 56px; line-height: 1; letter-spacing: .28em; padding: 8px 4px 8px 18px; color: #fff; background: #000; border: 1px solid rgba(224,164,64,.55); box-shadow: 0 0 40px -10px rgba(224,164,64,.6), inset 0 0 30px rgba(224,164,64,.12); user-select: all; -webkit-user-select: all; }
+.roomacts { display: flex; gap: 8px; }
+.roomacts button { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 8px 12px; }
+.roomwait { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #cfc4bf; }
+.roomwait .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: livepulse .8s ease-in-out infinite alternate; }
+.roomwait.ok .dot { background: #5fe08a; }
 
 /* ---------------- board / how / options ---------------- */
 #menu.wide .screen > .board, #menu.wide .screen > .how, .opts { position: absolute; left: 50%; top: 3vh; transform: translateX(-50%); width: min(760px, 90vw); max-height: calc(100% - 3vh - 84px); overflow-y: auto; }
@@ -284,7 +292,7 @@ body.no3dlogo .tfallback { display: block; }
 .movelist.foc { outline: none; box-shadow: none; }
 
 /* ---------------- HUD pause button ---------------- */
-.pausebtn { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%) translateY(66px); width: 36px; height: 30px; padding: 0; display: flex; gap: 5px; align-items: center; justify-content: center; background: rgba(0,0,0,.45); border-radius: 3px; }
+.pausebtn { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%) translateY(84px); width: 36px; height: 30px; padding: 0; display: flex; gap: 5px; align-items: center; justify-content: center; background: rgba(0,0,0,.45); border-radius: 3px; }
 .pausebtn i { width: 4px; height: 13px; background: #fff; border-radius: 1px; }
 
 /* ---------------- rotate prompt ---------------- */
@@ -308,6 +316,8 @@ body.touchpad .touch { display: block; position: absolute; inset: 0; pointer-eve
 .stick .ad { bottom: 6px; left: 50%; transform: translateX(-50%); font-size: 9px !important; letter-spacing: .14em; }
 .stick.l .al, .stick.r .ar { color: #ffd27a; }
 .stick.d .ad { color: #7ee0ff; }
+.stick .au { top: 6px; left: 50%; transform: translateX(-50%); font-size: 9px !important; letter-spacing: .14em; }
+.stick.u .au { color: #ffd27a; }
 .stick .knob { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, rgba(255,255,255,.4), rgba(255,255,255,.1) 60%); border: 2px solid rgba(255,255,255,.35); transition: transform .06s; }
 .stick.on .knob { transition: none; background: radial-gradient(circle at 40% 35%, rgba(255,140,150,.6), rgba(229,56,79,.25) 60%); border-color: rgba(255,160,170,.7); }
 .pad { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: 236px; height: 220px; }
@@ -329,7 +339,10 @@ body.touchpad .touch { display: block; position: absolute; inset: 0; pointer-eve
 body.commit-ready .pad .cm { opacity: 1; background: rgba(229,56,79,.55); animation: cmpulse .7s ease-in-out infinite alternate; }
 @keyframes cmpulse { to { transform: scale(1.1); } }
 body.touchpad .powers { bottom: auto; top: 128px; left: max(14px, env(safe-area-inset-left)); flex-direction: column; align-items: flex-start; }
-body.touchpad .chain { display: none !important; }
+/* touch: the feed sits in the free strip at the bottom centre, between the stick and the face buttons */
+body.touchpad .chain { top: auto; right: auto; left: 50%; transform: translateX(-62%); bottom: max(6px, env(safe-area-inset-bottom)); width: 230px; padding: 5px 8px 4px; gap: 3px; background: rgba(8,6,8,.62); }
+body.touchpad .chainlist .tx:nth-child(n+3) { display: none; }
+body.touchpad .chainlist .tx .ts { display: none; }
 
 /* =====================================================================================
    phones in landscape (and any short window): everything compacts
@@ -369,6 +382,9 @@ body.touchpad .chain { display: none !important; }
   .vsh { font-size: 22px; }
   .vsstatus { bottom: 56px; }
   .vsstatus .big { font-size: 34px; }
+  .roomcode { font-size: 38px; padding: 5px 2px 5px 12px; }
+  .hostp { display: none; }
+  .roomacts button { font-size: 11px; padding: 6px 9px; }
   .screen > .row { bottom: 8px; }
   .screen > .row button, #scr-result .row button { padding: 7px 14px; font-size: 13px; }
   #scr-result { gap: 6px; padding-bottom: 60px; }
@@ -402,13 +418,34 @@ body.touchpad .chain { display: none !important; }
   .powers { gap: 5px; }
   .pw { font-size: 11px; padding: 4px 8px 4px 6px; }
   .combo { font-size: 30px; }
-  #clash { bottom: 1%; padding: 8px 12px; gap: 6px; width: min(520px, 70vw); }
-  .clashtitle { font-size: 22px; }
-  .clashsub, .clashrule { font-size: 10px; }
-  .moves button { font-size: 15px; padding: 6px 4px; }
+  #clash { bottom: max(1.5%, env(safe-area-inset-bottom)); }
+  .cx-band { grid-template-columns: auto 1fr; padding: 8px 16px 8px; gap: 6px 14px; }
+  .cx-crest { width: 40px; height: 40px; }
+  .cx-lock { font-size: 18px; }
+  .clashtitle { font-size: 24px; }
+  .clashsub { font-size: 10px; max-width: 170px; }
+  .cx-pick { gap: 12px; }
+  .moves { gap: 6px; }
+  .moves button { width: 92px; padding: 6px 4px 5px; }
+  .moves .gl { font-size: 24px; height: 26px; }
+  .moves b { font-size: 16px; }
   .moves button small { font-size: 9px; }
-  .bets button { width: 34px; padding: 5px 0; }
-  .seal { font-size: 15px; padding: 6px; }
+  .moves button kbd { display: none; }
+  .cx-side { min-width: 150px; gap: 6px; }
+  .bets button { width: 20px; height: 20px; }
+  .bets button span { font-size: 10px; }
+  .betrow .bl { font-size: 10px; }
+  .seal { font-size: 18px; padding: 7px 12px; }
+  .seal .sl { font-size: 16px; }
+  .seal .clashsecs { font-size: 15px; min-width: 34px; }
+  .cx-foot { font-size: 9.5px; margin-top: 3px; }
+  .cx-steps .st i { width: 26px; height: 26px; font-size: 12px; }
+  .cx-steps .st::before { top: 18px; }
+  .cx-steps .st b { font-size: 11px; }
+  .cx-steps .st small { display: none; }
+  .rv-card .gl { font-size: 24px; }
+  .rv-card b { font-size: 17px; }
+  .rv-mid b { font-size: 22px; }
   .stick { width: 130px; height: 130px; }
   .pad { transform: scale(.88); transform-origin: right bottom; }
 }
@@ -424,4 +461,46 @@ body.touchpad .chain { display: none !important; }
   .mdesc { display: none; }
   #scr-main .wallet { max-width: 90vw; }
 }
-.moves button.on, .bets button.on { background: rgba(229,56,79,.3); border-color: var(--red); }
+.g { display: inline-flex; align-items: center; gap: 1px; }
+.g .ico { width: 1.15em; height: 1.15em; stroke-width: 2.6; }
+.g.pad-lr, .g.pad-ud { width: auto; padding: 0 4px; border-radius: 10px; }
+.arr .ico { width: 1.1em; height: 1.1em; stroke-width: 3; }
+.stick .ring .ico { width: 18px; height: 18px; stroke-width: 3; }
+/* the cBLOOD purse in the top bar: sealed until you decrypt it yourself */
+.purse { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; font-size: 13px; border-radius: 2px; transform: skewX(var(--sk, -12deg)); background: linear-gradient(90deg, rgba(224,164,64,.18), rgba(224,164,64,.06)); border: 1px solid rgba(224,164,64,.45); color: #f3d9a4; }
+.purse > * { transform: skewX(calc(-1 * var(--sk, -12deg))); }
+.purse .ico { font-size: 13px; }
+.purse b { font-weight: 400; letter-spacing: .08em; }
+.purse small { margin: 0; font-size: 10px; color: #c9ad78; letter-spacing: .06em; }
+.purse.open { border-color: #ffd27a; box-shadow: 0 0 18px -6px rgba(255,210,122,.8); color: #fff; }
+.purse.busy b { animation: livepulse .6s ease-in-out infinite alternate; }
+/* versus lobby: sealed wager + challenge */
+.wagerrow { position: absolute; left: 50%; bottom: calc(18vh + 46px); transform: translateX(-50%); display: flex; gap: 12px; align-items: center; width: min(760px, 88vw); justify-content: center; }
+.wageropt { flex: 1; max-width: 430px; }
+.findrival { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+/* leaderboard: names, presence, challenge */
+.board td .who { display: flex; align-items: center; gap: 8px; }
+.board td .who b { font-family: var(--display); font-weight: 400; letter-spacing: .06em; font-size: 15px; color: var(--ink); }
+.board td .who small { color: var(--dim); font-size: 10px; font-family: ui-monospace, monospace; }
+.board .on { width: 7px; height: 7px; border-radius: 50%; background: #444; flex: none; }
+.board .on.live { background: #5fe08a; box-shadow: 0 0 8px #5fe08a; }
+.board .chal { font-size: 11px; padding: 4px 10px; display: inline-flex; align-items: center; gap: 5px; }
+@media (max-height: 520px) {
+  .wagerrow { bottom: 92px; gap: 8px; }
+  .findrival { font-size: 11px; padding: 6px 10px; }
+  .purse small { display: none; }
+}
+.bhint { display: flex; align-items: center; gap: 8px; padding: 10px 14px; font-size: 12px; color: #d8cdc8; border-bottom: 1px solid var(--line); }
+.payout { margin-top: 8px; font-size: 13px; color: #e8dcc6; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.payout b { color: var(--gold); font-family: var(--display); font-weight: 400; font-size: 16px; letter-spacing: .05em; }
+/* versus lobby in flow: the room card can grow without covering the wager row */
+#scr-versus { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 5vh 0 90px; overflow-y: auto; }
+#scr-versus .vsbox, #scr-versus .wagerrow, #scr-versus .vsstatus { position: static; transform: none; flex: none; }
+#scr-versus .vsbox { align-items: stretch; }
+#scr-versus .vscol { justify-content: center; }
+#scr-versus .vsstatus:empty { display: none; }
+@media (max-height: 520px) {
+  #scr-versus { padding: 2vh 0 52px; gap: 8px; }
+  #scr-versus .roomwait { font-size: 10px; }
+}
+#scr-versus .or { align-self: center; }

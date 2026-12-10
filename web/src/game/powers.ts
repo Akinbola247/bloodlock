@@ -375,10 +375,13 @@ export class Powers {
     this.fx.spark(this.v.set(x, y, 0.1), color, n, 1.2);
   }
 
-  private tryHit(l: Live, x: number, y: number, radius: number) {
+  /** shape: proj passes under a high jump, ground (quake) misses anyone off the floor, column (lightning, tornado) hits at any height */
+  private tryHit(l: Live, x: number, y: number, radius: number, shape: "proj" | "ground" | "column" = "proj") {
     const t = l.target;
     if (l.hit || t.state === "ko" || t.vanished) return false;
     if (Math.abs(t.x - x) > radius) return false;
+    // jump it: ground waves miss anyone off the floor, a projectile passes under a fighter high enough
+    if (shape === "ground" ? t.y > 0.25 : shape === "proj" && t.y > 0.6 && y < t.y + 0.55) return false;
     l.hit = true;
     if (!l.ghost) this.onHit?.({ owner: l.owner, target: t, spec: l.spec, pos: this.v.set(x, y, 0.1).clone() });
     return true;
@@ -468,7 +471,7 @@ export class Powers {
               this.flash(0.7, 0.28, "#ff3a5a");
               this.shake(0.35);
               this.burst(l.x, 0.3, "#ff5a70", 60);
-              this.tryHit(l, l.x, 1.0, 0.7);
+              this.tryHit(l, l.x, 1.0, 0.7, "column");
             }
             const fade = 1 - (l.t - TELE) / 0.35;
             ring.visible = false;
@@ -491,7 +494,7 @@ export class Powers {
           const fade = Math.min(1, l.t / 0.15, (life - l.t) / 0.3);
           o.scale.set(fade, Math.max(0.2, fade), fade);
           if (Math.random() < 0.8) this.fx.spark(this.v.set(l.x + (Math.random() - 0.5) * 0.6, Math.random() * 1.6, 0.1), "#e8b070", 2, 0.4);
-          this.tryHit(l, l.x, 1.0, 0.55);
+          this.tryHit(l, l.x, 1.0, 0.55, "column");
           if (l.t >= life || Math.abs(l.x) > ARENA_EDGE) this.finish(l);
           break;
         }
@@ -514,7 +517,7 @@ export class Powers {
             r.scale.setScalar(0.4 + age * 3);
             (r.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - age / 0.45);
           }
-          if (l.t < 0.9) this.tryHit(l, l.x, 0.5, 0.5);
+          if (l.t < 0.9) this.tryHit(l, l.x, 0.5, 0.5, "ground");
           if (l.t >= 1.35) this.finish(l);
           break;
         }
