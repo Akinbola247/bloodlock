@@ -84,6 +84,21 @@ export interface Auction {
 const ZERO = "0x" + "0".repeat(64);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OPERATOR_UNTIL = () => Math.floor(Date.now() / 1000) + 365 * 86400;
+/**
+ * A read that depends on the transaction just mined. Public RPCs are load-balanced and the next call can land on a
+ * node a block behind (a new relic "does not exist" yet): retry until `ok` agrees, a few seconds at most.
+ */
+async function fresh<T>(read: () => Promise<T>, ok: (v: T) => boolean, tries = 8): Promise<T> {
+  for (let k = 1; ; k++) {
+    try {
+      const v = await read();
+      if (ok(v) || k >= tries) return v;
+    } catch (e) {
+      if (k >= tries) throw e;
+    }
+    await sleep(1500);
+  }
+}
 
 export class WorldClient {
   world: Contract;
@@ -166,7 +181,10 @@ export class WorldClient {
     const rc = await this.send(this.world, "openCache", [slot], "Open sealed cache");
     const e = this.ev(rc, this.world, "CacheOpened");
     const relic = Number(e.relic);
-    const r = await this.world.relics(relic);
+    const r = await fresh(
+      () => this.world.relics(relic),
+      (v: any) => v.owner.toLowerCase() === this.me.toLowerCase(),
+    );
     const [amount, tier] = await this.decrypt([
       { handle: e.amount, contractAddress: this.addrs.world },
       { handle: r.rarity, contractAddress: this.addrs.world },
@@ -371,7 +389,10 @@ export class WorldClient {
     if (Number(a.state) === 1) {
       const rc = await this.send(this.auction, "close", [id], "Close the auction");
       if (this.ev(rc, this.auction, "Unsold")) return { sold: false };
-      a = await this.auction.auctions(id);
+      a = await fresh(
+        () => this.auction.auctions(id),
+        (v: any) => Number(v.state) !== 1,
+      );
     }
     if (Number(a.state) === 2) {
       const h: string = a.bestSeat;

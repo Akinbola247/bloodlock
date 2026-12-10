@@ -263,8 +263,14 @@ export class AfterDark {
       return undefined;
     } finally {
       this.busy = false;
-      void this.refresh();
+      this.settle();
     }
+  }
+
+  /** re-read the HUD now and once more a few seconds later (a load-balanced RPC node can lag the last block) */
+  private settle() {
+    void this.refresh();
+    setTimeout(() => this.active && void this.refresh(), 3500);
   }
 
   use() {
@@ -375,7 +381,7 @@ export class AfterDark {
       this.heat("NO DIG", errMsg(e).toUpperCase(), "#ff5a5a", 3200);
     } finally {
       this.busy = false;
-      void this.refresh();
+      this.settle();
     }
   }
 
@@ -403,7 +409,13 @@ export class AfterDark {
     return `bloodlock.lock.${this.d.world()?.addrs.world}.${this.d.world()?.me}.${round}`;
   }
   private async lock() {
-    await this.refresh();
+    if (!this.panelOpen) this.openPanel("THE LOCK", `<div class="busy">Reading the Lock…</div>`);
+    try {
+      this.st = await this.d.world()!.state();
+      this.hud();
+    } catch (e) {
+      return void (this.body().innerHTML = `<p class="fhe">${esc(errMsg(e))}</p>`);
+    }
     const st = this.st;
     if (!st) return;
     let hist: { d: number[]; h: number }[] = [];
@@ -655,7 +667,7 @@ export class AfterDark {
       } catch (e) {
         this.heat("NO KEYS", errMsg(e).toUpperCase(), "#ff5a5a", 3600);
       }
-      void this.refresh();
+      this.settle();
     } else if (r) this.heat("BEATEN", "THE STREET REMEMBERS. TRY AGAIN.", "#ff5a5a");
   }
 }
